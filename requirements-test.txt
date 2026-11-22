@@ -1,0 +1,2 @@
+# Minimum supported Home Assistant release; tests use unittest from the stdlib.
+homeassistant==2025.1.4

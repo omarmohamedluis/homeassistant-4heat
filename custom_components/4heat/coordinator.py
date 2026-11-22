@@ -1,19 +1,18 @@
 """Provides the MYPV DataUpdateCoordinator."""
 from datetime import timedelta
 import logging
-import socket
-import time
 import asyncio
-from async_timeout import timeout
-from homeassistant.util.dt import utcnow
+import threading
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    DOMAIN, SOCKET_BUFFER, SOCKET_TIMEOUT, TCP_PORT, DATA_QUERY, ERROR_QUERY,
+    DOMAIN, DATA_QUERY, ERROR_QUERY,
     RESULT_ERROR, CONF_MODE, MODES, MODE_TYPE, ERROR_TYPE
 )
+from .protocol import FourHeatProtocolError, exchange, write_value
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +23,7 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, *, config: dict, options: dict, id: str):
         """Initialize global 4heat data updater."""
         self._host = config[CONF_HOST]
+        self._io_lock = threading.Lock()
         self._mode = False
         self.swiches = [MODE_TYPE]
         self.stove_id = id
@@ -55,128 +55,76 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> dict:
         """Fetch data from 4heat."""
-        def _query_stove(query) -> list[str]:
-            """Invia una query al dispositivo 4Heat con retry in caso di fallimento."""
-            max_retries = 5  # Numero massimo di tentativi
-            retry_delay = 2  # Primo ritardo in secondi
-
-            for attempt in range(1, max_retries + 1):
-                try:
-                    _LOGGER.debug(f"🔄 Tentativo {attempt} di inviare query: {query}")
-                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    s.settimeout(SOCKET_TIMEOUT)
-                    s.connect((self._host, TCP_PORT))
-                    s.send(query)
-                    result = s.recv(SOCKET_BUFFER).decode()
-                    s.close()
-
-                    _LOGGER.debug(f"✅ Risposta ricevuta: {result}")
-
-                    result = result.replace("[", "").replace("]", "").replace('"', "")
-                    d = result.split(",")
-
-                    if not d or d[0] == "":
-                        _LOGGER.warning("⚠️ Risposta vuota ricevuta, ritentiamo...")
-                    else:
-                        return d  # Se la risposta è valida, la restituiamo subito
-
-                except Exception as error:
-                    _LOGGER.error(f"❌ Errore durante il tentativo {attempt}: {error}")
-
-                if attempt < max_retries:
-                    _LOGGER.warning(f"🔁 Riprovo tra {retry_delay} secondi...")
-                    time.sleep(retry_delay)
-                    retry_delay *= 2  # Aumenta il tempo di attesa in modo esponenziale
-
-            _LOGGER.error("❌ Tutti i tentativi sono falliti. Uso i dati precedenti.")
-            return []
-
-
         def _update_data() -> dict:
-            """Fetch data from 4heat via sync functions."""
-            list = _query_stove(DATA_QUERY)
-            if not list:  # Se la lista è vuota, non aggiornare i dati
-                _LOGGER.warning("Nessun dato valido ricevuto, mantenendo i valori precedenti.")
-                return self.data if self.data else {}
+            """Read one snapshot without modifying the live coordinator data."""
+            with self._io_lock:
+                items = exchange(self._host, DATA_QUERY)
+                if items and items[0] == RESULT_ERROR:
+                    items = exchange(self._host, ERROR_QUERY)
+            if len(items) < 3 or items[0] not in ("SEL", "SEC"):
+                raise FourHeatProtocolError("No readings returned by 4Heat")
+            readings = dict(self.data or {})
+            parsed = 0
+            for item in items[2:]:
+                if len(item) != 18 or not item[1:6].isascii() or not item[1:6].isdigit():
+                    continue
+                try:
+                    value = int(item[6:])
+                except ValueError:
+                    _LOGGER.debug("Ignoring invalid 4Heat reading: %s", item)
+                    continue
+                readings[item[1:6]] = [value, item[0]]
+                parsed += 1
+            if not parsed:
+                raise FourHeatProtocolError("No valid readings returned by 4Heat")
+            return readings
 
-            dict = self.data if self.data else {}
-
-            if list[0] == RESULT_ERROR:
-                list = _query_stove(ERROR_QUERY)
-
-            for data in list:
-                if len(data) > 3:
-                    try:
-                        dict[data[1:6]] = [int(data[7:]), data[0]]
-                    except ValueError:
-                        _LOGGER.error(f"Errore nel parsing del dato: {data}")
-
-            return dict
-
-
-        """Fetch data from 4heat."""
-        for attempt in range(5):  # ⬅ Tentiamo fino a 3 volte
+        for attempt in range(3):
             try:
-                async with timeout(20):  # ⬅ Timeout più lungo
-                    d = await self.hass.async_add_executor_job(_update_data)
-                    return d
-            except Exception as error:
-                _LOGGER.warning(f"Tentativo {attempt + 1}/3 fallito: {error}")
-                await asyncio.sleep(5)  # ⬅ Aspettiamo 5 secondi prima di riprovare
-
-        _LOGGER.error("Errore durante il recupero dei dati dopo 3 tentativi.")
-        raise UpdateFailed("Errore durante il recupero dei dati dopo 3 tentativi.")
+                return await self.hass.async_add_executor_job(_update_data)
+            except (OSError, FourHeatProtocolError) as err:
+                if attempt == 2:
+                    raise UpdateFailed(f"Unable to read 4Heat: {err}") from err
+                _LOGGER.debug("4Heat read attempt %s failed: %s", attempt + 1, err)
+                await asyncio.sleep(2 ** attempt)
 
 
     async def async_turn_on(self) -> bool:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(SOCKET_TIMEOUT)
-            s.connect((self._host, TCP_PORT))
-            s.send(self._on_cmd)
-            s.recv(SOCKET_BUFFER).decode()
-            s.close()
-            _LOGGER.debug("Toggle ON")
-        except Exception as ex:
-            _LOGGER.error(ex)
+        return await self._async_send_command(self._on_cmd)
 
     async def async_turn_off(self) -> bool:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(SOCKET_TIMEOUT)
-            s.connect((self._host, TCP_PORT))
-            s.send(self._off_cmd)
-            s.recv(SOCKET_BUFFER).decode()
-            s.close()
-            _LOGGER.debug("Toggle OFF")
-        except Exception as ex:
-            _LOGGER.error(ex)
+        return await self._async_send_command(self._off_cmd)
 
     async def async_unblock(self) -> bool:
+        return await self._async_send_command(self._unblock_cmd)
+
+    async def _async_send_command(self, command) -> bool:
+        """Run socket I/O outside the event loop and serialize module access."""
+        if command is None:
+            raise HomeAssistantError("This command is unavailable in limited mode")
+
+        def send_command():
+            with self._io_lock:
+                response = exchange(self._host, command)
+            if not response or response[0] == RESULT_ERROR:
+                raise FourHeatProtocolError("4Heat rejected the command")
+
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(SOCKET_TIMEOUT)
-            s.connect((self._host, TCP_PORT))
-            s.send(self._unblock_cmd)
-            s.recv(SOCKET_BUFFER).decode()
-            s.close()
-            _LOGGER.debug("Toggle Unblock")
-        except Exception as ex:
-            _LOGGER.error(ex)
+            await self.hass.async_add_executor_job(send_command)
+        except (OSError, FourHeatProtocolError) as err:
+            raise HomeAssistantError(f"4Heat command failed: {err}") from err
+        return True
 
 
     async def async_set_value(self, id, value) -> bool:
-        val = str(value).zfill(12)
-        set_val = f'["SEC","1","B{id}{val}"]'.encode()
-        _LOGGER.debug(f"Command to send: {set_val}")
+        """Write a value without blocking HA or hiding rejected commands."""
+        def set_value():
+            with self._io_lock:
+                write_value(self._host, id, value)
+
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(SOCKET_TIMEOUT)
-            s.connect((self._host, TCP_PORT))
-            s.send(set_val)
-            s.recv(SOCKET_BUFFER).decode()
-            s.close()
-            _LOGGER.debug("Set value")
-        except Exception as ex:
-            _LOGGER.error(ex)
+            await self.hass.async_add_executor_job(set_value)
+        except (OSError, ValueError, FourHeatProtocolError) as err:
+            raise HomeAssistantError(f"Could not set 4Heat reading {id}: {err}") from err
+        return True
 

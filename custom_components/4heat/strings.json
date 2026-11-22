@@ -1,5 +1,12 @@
 {
   "title": "4Heat",
+  "entity": {
+    "number": {
+      "room_target_temperature": {
+        "name": "Room target temperature"
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {

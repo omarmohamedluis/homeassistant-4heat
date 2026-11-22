@@ -5,6 +5,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfPressure,
     UnitOfVolumeFlowRate,
+    UnitOfTime,
 )
 
 DOMAIN = "4heat"
@@ -42,6 +43,12 @@ MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=50)
 MODE_TYPE = "30001"
 ERROR_TYPE = "30002"
 POWER_TYPE = "20364"
+ROOM_TARGET_READ_TYPE = "30138"
+ROOM_TARGET_WRITE_TYPE = "20493"
+
+# UI limits, not inferred from the still-unknown 30142/30143 registers.
+MIN_ROOM_TARGET_TEMPERATURE = 5
+MAX_ROOM_TARGET_TEMPERATURE = 40
 
 SENSOR_TYPES = {
     "30001": ["State", None, ""],
@@ -81,11 +88,14 @@ SENSOR_TYPES = {
     "20374": ["UN 20374", None, ""],
     "20385": ["UN 20385", None, ""],
     "20375": ["UN 20375", None, ""],
-    "20575": ["UN 20575", None, ""],
+    "20575": ["Room fan setting", None, "mdi:fan"],
+    "20614": ["Ducted fan setting", None, "mdi:fan"],
 
     "20363": ["UN 20363", None, ""],
-    "20118": ["UN 20118", None, ""],
-    "20119": ["UN 20119", None, ""],
+    # St is a service counter; do not interpret zero as an active service alarm.
+    "20118": ["Service counter", None, "mdi:wrench-clock"],
+    # Confirmed as hours remaining on the RedPod P0147, not exhaust fan RPM.
+    "20119": ["Service time remaining", UnitOfTime.HOURS, "mdi:wrench-clock"],
     "30022": ["UN 30022", None, ""],
     "30059": ["UN 30059", None, ""],
     "30039": ["UN 30039", None, ""],
@@ -97,6 +107,7 @@ SENSOR_TYPES = {
     "20179": ["UN 20179", None, ""],
 
     "20493": ["Room temperature set point", UnitOfTemperature.CELSIUS, ""],
+    "30138": ["Room target temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer"],
     "20570": ["UN 20570", None, ""],
     "20801": ["Heating power", None, ""],
     "20803": ["UN 20803", None, ""],
@@ -156,6 +167,6 @@ POWER_NAMES = {
     3: "P3",
     4: "P4",
     5: "P5",
-    6: "P6",
-    7: "Auto",
+    6: "Auto",  # RedPod P0147: five manual power levels, then automatic.
+    7: "Auto",  # Retain the automatic label reported by legacy controllers.
 }

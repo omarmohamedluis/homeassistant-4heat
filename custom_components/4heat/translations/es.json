@@ -1,0 +1,27 @@
+{
+  "entity": {
+    "number": {
+      "room_target_temperature": {
+        "name": "Temperatura de demanda"
+      }
+    }
+  },
+  "config": {
+    "title": "4Heat",
+    "step": {
+      "user": {
+        "data": {
+          "name": "Nombre del dispositivo",
+          "host": "Dirección IP del módulo 4Heat",
+          "mode": "Modo de órdenes antiguo"
+        }
+      }
+    },
+    "error": {
+      "host_exists": "Esta dirección IP ya está configurada"
+    },
+    "abort": {
+      "host_exists": "Esta dirección IP ya está configurada"
+    }
+  }
+}

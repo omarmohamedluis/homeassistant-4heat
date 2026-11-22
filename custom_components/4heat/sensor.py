@@ -1,6 +1,7 @@
 """The 4Heat integration."""
 
 import logging
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import CONF_MONITORED_CONDITIONS
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -34,7 +35,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(entities)
 
 
-class FourHeatDevice(CoordinatorEntity):
+class FourHeatDevice(CoordinatorEntity, SensorEntity):
     """Representation of a 4Heat device."""
 
     def __init__(self, coordinator, sensor_type, name):
@@ -60,7 +61,7 @@ class FourHeatDevice(CoordinatorEntity):
         return f"{self._name} {self._sensor}"
 
     @property
-    def state(self):
+    def native_value(self):
         """Return the state of the device."""
         if self.type not in self.coordinator.data:
             return None  # Evita di inviare valori non validi
@@ -102,7 +103,7 @@ class FourHeatDevice(CoordinatorEntity):
         return self.coordinator.data[self.type][1]
 
     @property
-    def unit_of_measurement(self):
+    def native_unit_of_measurement(self):
         """Return the unit of measurement this sensor expresses itself in."""
         return self._unit_of_measurement
 
@@ -127,14 +128,13 @@ class FourHeatDevice(CoordinatorEntity):
         }
 
     @property
-    def state_attributes(self):
+    def extra_state_attributes(self):
         try:
             val = {ATTR_MARKER: self.coordinator.data[self.type][1]}
             val[ATTR_READING_ID] = self.type
             val[ATTR_STOVE_ID] = self.coordinator.stove_id
 
-            if self.type == MODE_TYPE or self.type == ERROR_TYPE or self.type == POWER_TYPE:
-                val[ATTR_NUM_VAL] = self.coordinator.data[self.type][0]
+            val[ATTR_NUM_VAL] = self.coordinator.data[self.type][0]
                 
             return val
 
