@@ -1,29 +1,26 @@
 # homeassistant-4heat
 
-Home Assistant Component for 4heat stove devices
+Home Assistant integration for pellet stoves with a Tiemme 4Heat WiFi module,
+including an editable room temperature set point and RedPod P0147 register mappings.
 
-<a href="https://www.buymeacoffee.com/zauberertz" target="_blank"><img height="41px" width="167px" src="https://cdn.buymeacoffee.com/buttons/default-blue.png" alt="Buy Me A Coffee"></a>
+### Installation with Marketplace
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge)](https://github.com/custom-components/hacs)
+1. Copy this repository URL:
 
-### Installation
+   ```text
+   https://github.com/omarmohamedluis/homeassistant-4heat
+   ```
 
-Copy this folder to `<config_dir>/custom_components/4heat/`.
+2. Open **Settings → Marketplace → Add from link**
+   (**Ajustes → Marketplace → Añadir desde enlace**, or custom link).
+3. Paste the URL, add it as an **Integration** if requested, and install it.
+4. Restart Home Assistant, then open **Settings → Devices & services → Add integration**,
+   search for **4Heat**, and enter the module's IP address.
 
-### HACS
-Search for 4Heat
+For HACS on older Home Assistant versions, add the same URL under
+**HACS → ⋮ → Custom repositories**, choosing **Integration**.
 
-### Configuration
-
-The integration is configurated via UI
-
-BETA * BETA * BETA - Not finished yet - BETA * BETA * BETA
-
-### Todo:
-- [x] Monitorig of all status values
-- [ ] Discover more sensor meanings
-- [ ] Find a way to get model and serial
-- [ ] Add Service to set value like target temp
-- [ ] Add Icons
+See the [README](https://github.com/omarmohamedluis/homeassistant-4heat#readme)
+for controls, identified registers, manual installation and development checks.
 
 

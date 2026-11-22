@@ -98,6 +98,15 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_unblock(self) -> bool:
         return await self._async_send_command(self._unblock_cmd)
 
+    async def async_read_diagnostic_frame(self, query: bytes) -> list[str]:
+        """Read one diagnostic frame without overlapping other stove requests."""
+        def read_frame():
+            with self._io_lock:
+                # Some modules need time to accept data after opening the socket.
+                return exchange(self._host, query, timeout=4, connect_delay=0.5)
+
+        return await self.hass.async_add_executor_job(read_frame)
+
     async def _async_send_command(self, command) -> bool:
         """Run socket I/O outside the event loop and serialize module access."""
         if command is None:

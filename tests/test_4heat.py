@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 integration = importlib.import_module("custom_components.4heat")
 const = importlib.import_module("custom_components.4heat.const")
 coordinator_module = importlib.import_module("custom_components.4heat.coordinator")
+diagnostics = importlib.import_module("custom_components.4heat.diagnostics")
 number = importlib.import_module("custom_components.4heat.number")
 protocol = importlib.import_module("custom_components.4heat.protocol")
 sensor = importlib.import_module("custom_components.4heat.sensor")
@@ -189,11 +190,13 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.commands = []
         self.reply = [b'["SEC","1","A20493000000000022"]']
+        self.replies_by_query = {}
 
         async def handle(reader, writer):
             try:
-                self.commands.append(await reader.readuntil(b"]"))
-                for chunk in self.reply:
+                command = await reader.readuntil(b"]")
+                self.commands.append(command)
+                for chunk in self.replies_by_query.get(command, self.reply):
                     writer.write(chunk)
                     await writer.drain()
                     await asyncio.sleep(0)
@@ -285,6 +288,55 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(UpdateFailed):
                     await self.coordinator._async_update_data()
         self.assertEqual(send.call_count, 3)
+
+    async def test_diagnostics_keep_repeated_readings_and_hide_schedule_times(self):
+        schedule = ["CCG", "71", "1"]
+        for day in range(1, 8):
+            schedule.extend([str(day), *(["06:37", "08:00", "0"] * 3)])
+        frames = {
+            const.DATA_QUERY: ["SEL", "2", "B20369000000000005", "B20369000000000006"],
+            diagnostics._DIAGNOSTIC_QUERY: [
+                "SEC", "3", "D10000SYEVO0000562", "B20493000000000028",
+                "J30025000000001930",
+            ],
+            b'["CCG","0"]': schedule,
+        }
+        self.replies_by_query = {
+            query: [json.dumps(response).encode()] for query, response in frames.items()
+        }
+        self.coordinator.hass.data = {"4heat": {"one": {const.DATA_COORDINATOR: self.coordinator}}}
+        entry = SimpleNamespace(entry_id="one", data={"host": "192.0.2.1"})
+
+        report = await diagnostics.async_get_config_entry_diagnostics(self.coordinator.hass, entry)
+
+        self.assertEqual([row["value"] for row in report["snapshot"]], [5, 6])
+        self.assertEqual(report["board_product_code"], "SYEVO0000562")
+        self.assertEqual(report["additional_registers"][1]["value"], 1930)
+        self.assertEqual(report["schedule"], {"format": "CCG", "mode": 1})
+        self.assertEqual(report["errors"], {})
+        self.assertNotIn("06:37", json.dumps(report))
+        self.assertNotIn("192.0.2.1", json.dumps(report))
+        self.assertEqual(self.commands, list(frames))
+        extra_query = json.loads(self.commands[1])
+        self.assertEqual(int(extra_query[1]), len(extra_query[2:]))
+        self.assertTrue(all(item[0] in "ACI" for item in extra_query[2:]))
+
+    async def test_diagnostics_report_unsupported_reads_without_losing_snapshot(self):
+        coordinator = SimpleNamespace(async_read_diagnostic_frame=AsyncMock(side_effect=[
+            ["SEL", "1", "J30138000000000028"],
+            TimeoutError("timeout at private host"),
+            ["ERR", "1", "5"],
+        ]))
+        hass = SimpleNamespace(data={"4heat": {"one": {const.DATA_COORDINATOR: coordinator}}})
+        with patch.object(diagnostics, "asyncio", SimpleNamespace(sleep=AsyncMock())):
+            report = await diagnostics.async_get_config_entry_diagnostics(
+                hass, SimpleNamespace(entry_id="one")
+            )
+
+        self.assertEqual(report["snapshot"], [{"register": "30138", "marker": "J", "value": 28}])
+        self.assertEqual(
+            report["errors"], {"additional_registers": "timeout", "schedule": "unexpected_reply"}
+        )
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):

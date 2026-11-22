@@ -3,6 +3,7 @@
 import json
 import math
 import socket
+import time
 
 from .const import SOCKET_BUFFER, SOCKET_TIMEOUT, TCP_PORT
 
@@ -11,9 +12,17 @@ class FourHeatProtocolError(Exception):
     """The module returned an invalid response or rejected a write."""
 
 
-def exchange(host: str, query: bytes) -> list[str]:
+def exchange(
+    host: str,
+    query: bytes,
+    *,
+    timeout: float = SOCKET_TIMEOUT,
+    connect_delay: float = 0,
+) -> list[str]:
     """Exchange one complete JSON frame, including fragmented TCP replies."""
-    with socket.create_connection((host, TCP_PORT), timeout=SOCKET_TIMEOUT) as sock:
+    with socket.create_connection((host, TCP_PORT), timeout=timeout) as sock:
+        if connect_delay:
+            time.sleep(connect_delay)
         sock.sendall(query)
         response = bytearray()
         while not response.rstrip().endswith(b"]"):
