@@ -1,12 +1,12 @@
 
 set_value:
   name: Set value
-  description: Sets val speed.
+  description: Sets a writable 4Heat setting, such as combustion power or the room fan level.
   fields:
     entity_id:
-      description: Id of the entiy to set
-      example: "sendor.something"
+      description: Sensor entity for the setting to change.
+      example: "sensor.pellets_room_fan_setting"
     value:
-      description: value to set
+      description: Raw value supported by the stove. For the P0147 room fan, 6 selects Auto.
       example: "5"
 

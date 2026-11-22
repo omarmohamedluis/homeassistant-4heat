@@ -43,6 +43,9 @@ MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=50)
 MODE_TYPE = "30001"
 ERROR_TYPE = "30002"
 POWER_TYPE = "20364"
+ROOM_FAN_SETTING_TYPE = "20575"
+HEATING_FAN_OUTPUT_TYPE = "30009"
+HEATING_FAN_OUTPUT_QUERY = b'["SEC","1","I30009000000000000"]'
 ROOM_TARGET_READ_TYPE = "30138"
 ROOM_TARGET_WRITE_TYPE = "20493"
 
@@ -59,7 +62,7 @@ SENSOR_TYPES = {
     "30006": ["Room temperature", UnitOfTemperature.CELSIUS, ""],
     "30007": ["Inputs", None, ""],
     "30008": ["Combustion fan", None, ""], #RPM
-    "30009": ["Heating fan", None, ""],
+    HEATING_FAN_OUTPUT_TYPE: ["Heating fan output", None, "mdi:fan"],
     "30011": ["Combustion power", None, ""],
     "30012": ["Puffer temperature", UnitOfTemperature.CELSIUS, ""],
     "30015": ["UN 30015", None, ""],
@@ -88,7 +91,7 @@ SENSOR_TYPES = {
     "20374": ["UN 20374", None, ""],
     "20385": ["UN 20385", None, ""],
     "20375": ["UN 20375", None, ""],
-    "20575": ["Room fan setting", None, "mdi:fan"],
+    ROOM_FAN_SETTING_TYPE: ["Room fan setting", None, "mdi:fan"],
     "20614": ["Ducted fan setting", None, "mdi:fan"],
 
     "20363": ["UN 20363", None, ""],

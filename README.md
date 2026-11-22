@@ -119,7 +119,7 @@ different controller variants and have not all been validated on the P0147.
 | `30004` | Ignition | Ignition information; raw value. |
 | `30007` | Inputs | Controller inputs; raw value. |
 | `30008` | Combustion fan | Combustion fan setting; raw value. |
-| `30009` | Heating fan | Heating fan setting; raw value. |
+| `30009` | Heating fan output | Current heating fan output as reported by the board, shown as a raw value. |
 | `30012` | Puffer temperature | Buffer tank temperature, in °C. |
 | `30017` | Boiler water | Boiler water temperature, in °C. |
 | `30020` | Water pressure | Water pressure, in mbar. |
@@ -149,12 +149,22 @@ number is still available in `num_val`. The existing `7 = Auto` label remains as
 a legacy alias. Fan settings are kept numeric; their `6` also means Auto on the
 P0147 and is independent of combustion power.
 
-On the P0147, `20364`, `20575`, and `20614` are reported with the writable
-marker `B`. When those sensors are present, the existing `4heat.set_value`
-action can target them. Select the sensor entity and use one of the values
-documented in the table for your model. Use the **Room target temperature**
-control for the set point. The live verification checked reads of these
-settings. Write behavior was tested with a simulated module.
+### Fan and combustion settings
+
+On the P0147, **Power Setting** and **Room fan setting** show the selected
+settings. For both, values 1–5 select a manual level and 6 selects Auto.
+**Combustion power** shows the actual combustion level while the stove is
+running. **Heating fan output** shows the room fan output as reported by the
+board. The integration reads `30009` directly when the normal snapshot omits it.
+On the P0147 it returned 171 in one sample and 190 in another while the fan
+setting was Auto. The unit has yet to be verified on that model.
+
+`20364`, `20575`, and `20614` are reported with the writable marker `B`.
+To change a setting, open **Developer tools → Actions** and run
+`4heat.set_value` with the corresponding sensor in the **Entity ID** field and
+a supported **Value**. For example, select **Room fan setting** and enter `6`
+to select Auto on the P0147. Use the **Room target temperature** control for
+the set point. Writes were tested with a simulated module.
 
 ### Error switch
 

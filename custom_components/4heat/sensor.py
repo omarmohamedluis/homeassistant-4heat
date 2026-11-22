@@ -8,6 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     MODE_NAMES, ERROR_NAMES, POWER_NAMES,
     MODE_TYPE, ERROR_TYPE, POWER_TYPE,
+    HEATING_FAN_OUTPUT_TYPE, ROOM_FAN_SETTING_TYPE,
     SENSOR_TYPES, DOMAIN, DATA_COORDINATOR,
     ATTR_MARKER, ATTR_NUM_VAL, ATTR_READING_ID, ATTR_STOVE_ID
 )
@@ -21,18 +22,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator: FourHeatDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id][
         DATA_COORDINATOR
     ]
-    entities = []
-    sensorIds = entry.data[CONF_MONITORED_CONDITIONS]
+    sensor_ids = dict.fromkeys(
+        item[1:6] for item in entry.data[CONF_MONITORED_CONDITIONS] if len(item) > 5
+    )
+    if ROOM_FAN_SETTING_TYPE in coordinator.data or HEATING_FAN_OUTPUT_TYPE in coordinator.data:
+        sensor_ids[HEATING_FAN_OUTPUT_TYPE] = None
 
-    for sensorId in sensorIds:
-        if len(sensorId) > 5:
-            try:
-                sId = sensorId[1:6]
-                entities.append(FourHeatDevice(coordinator, sId, entry.title))
-            except:
-                _LOGGER.debug(f"Error adding {sensorId}")
-
-    async_add_entities(entities)
+    async_add_entities(
+        FourHeatDevice(coordinator, sensor_id, entry.title) for sensor_id in sensor_ids
+    )
 
 
 class FourHeatDevice(CoordinatorEntity, SensorEntity):
@@ -95,6 +93,13 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
             _LOGGER.error(f"Errore durante la lettura dello stato di {self.name}: {ex}")
             return self._last_value  # Evita di inviare dati errati
 
+    @property
+    def available(self):
+        """Show when a live fan output reading is missing."""
+        return super().available and (
+            self.type != HEATING_FAN_OUTPUT_TYPE or self.type in (self.coordinator.data or {})
+        )
+
 
 
     @property
@@ -129,12 +134,15 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        reading = (self.coordinator.data or {}).get(self.type)
+        if reading is None:
+            return None
         try:
-            val = {ATTR_MARKER: self.coordinator.data[self.type][1]}
+            val = {ATTR_MARKER: reading[1]}
             val[ATTR_READING_ID] = self.type
             val[ATTR_STOVE_ID] = self.coordinator.stove_id
 
-            val[ATTR_NUM_VAL] = self.coordinator.data[self.type][0]
+            val[ATTR_NUM_VAL] = reading[0]
                 
             return val
 

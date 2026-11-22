@@ -10,11 +10,27 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     DOMAIN, DATA_QUERY, ERROR_QUERY,
-    RESULT_ERROR, CONF_MODE, MODES, MODE_TYPE, ERROR_TYPE
+    RESULT_ERROR, CONF_MODE, MODES, MODE_TYPE, ERROR_TYPE,
+    HEATING_FAN_OUTPUT_QUERY, HEATING_FAN_OUTPUT_TYPE, ROOM_FAN_SETTING_TYPE,
 )
 from .protocol import FourHeatProtocolError, exchange, write_value
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _parse_readings(items: list[str]) -> dict:
+    """Extract numeric readings from a 4Heat response."""
+    readings = {}
+    for item in items[2:]:
+        if len(item) != 18 or not item[1:6].isascii() or not item[1:6].isdigit():
+            continue
+        try:
+            value = int(item[6:])
+        except ValueError:
+            _LOGGER.debug("Ignoring invalid 4Heat reading: %s", item)
+            continue
+        readings[item[1:6]] = [value, item[0]]
+    return readings
 
 
 class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
@@ -63,20 +79,29 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
                     items = exchange(self._host, ERROR_QUERY)
             if len(items) < 3 or items[0] not in ("SEL", "SEC"):
                 raise FourHeatProtocolError("No readings returned by 4Heat")
-            readings = dict(self.data or {})
-            parsed = 0
-            for item in items[2:]:
-                if len(item) != 18 or not item[1:6].isascii() or not item[1:6].isdigit():
-                    continue
-                try:
-                    value = int(item[6:])
-                except ValueError:
-                    _LOGGER.debug("Ignoring invalid 4Heat reading: %s", item)
-                    continue
-                readings[item[1:6]] = [value, item[0]]
-                parsed += 1
-            if not parsed:
+            current = _parse_readings(items)
+            if not current:
                 raise FourHeatProtocolError("No valid readings returned by 4Heat")
+
+            if ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current:
+                try:
+                    with self._io_lock:
+                        reply = exchange(
+                            self._host, HEATING_FAN_OUTPUT_QUERY,
+                            timeout=4, connect_delay=0.5,
+                        )
+                except (OSError, FourHeatProtocolError) as err:
+                    _LOGGER.debug("Could not read heating fan output: %s", err)
+                else:
+                    if reply and reply[0] == "SEC":
+                        output = _parse_readings(reply).get(HEATING_FAN_OUTPUT_TYPE)
+                        if output and output[1] == "J":
+                            current[HEATING_FAN_OUTPUT_TYPE] = output
+
+            readings = dict(self.data or {})
+            # A previous output reading cannot represent the current fan output.
+            readings.pop(HEATING_FAN_OUTPUT_TYPE, None)
+            readings.update(current)
             return readings
 
         for attempt in range(3):

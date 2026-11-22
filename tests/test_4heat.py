@@ -269,6 +269,39 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator.data, before)
         self.assertEqual(self.commands, [b'["SEL","0"]'])
 
+    async def test_fan_output_is_discovered_and_does_not_hold_a_stale_reading(self):
+        fan_query = b'["SEC","1","I30009000000000000"]'
+        self.replies_by_query = {
+            const.DATA_QUERY: [b'["SEL","2","B20575000000000006","J30011000000000005"]'],
+            fan_query: [b'["SEC","1","J30009000000000190"]'],
+        }
+        self.coordinator.data = await self.coordinator._async_update_data()
+        self.assertEqual(self.coordinator.data["20575"], [6, "B"])
+        self.assertEqual(self.coordinator.data["30009"], [190, "J"])
+        self.assertEqual(self.commands, [const.DATA_QUERY, fan_query])
+
+        # Existing entries saved their original snapshot, where 30009 was absent.
+        hass = SimpleNamespace(data={"4heat": {"one": {const.DATA_COORDINATOR: self.coordinator}}})
+        entry = SimpleNamespace(
+            entry_id="one", title="Pellets",
+            data={"monitored_conditions": ["B20575000000000006"]},
+        )
+        self.coordinator.last_update_success = True
+        self.coordinator.serial_number = "1"
+        self.coordinator.model = "Basic"
+        entities = []
+        await sensor.async_setup_entry(hass, entry, entities.extend)
+        setting, output = entities
+        self.assertEqual(setting.native_value, 6)
+        self.assertEqual(output.unique_id, "Pellets_30009")
+        self.assertEqual(output.native_value, 190)
+        self.assertTrue(output.available)
+
+        self.replies_by_query[fan_query] = [b'["ERR","1","5"]']
+        self.coordinator.data = await self.coordinator._async_update_data()
+        self.assertEqual(setting.native_value, 6)
+        self.assertFalse(output.available)
+
     async def test_failed_poll_raises_instead_of_treating_stale_data_as_success(self):
         self.reply = [b'["ERR","0"]']
         with patch.object(coordinator_module, "asyncio", SimpleNamespace(sleep=AsyncMock())):
