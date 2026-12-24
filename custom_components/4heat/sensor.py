@@ -31,7 +31,13 @@ from .const import (
 )
 from .coordinator import FourHeatDataUpdateCoordinator
 from .entity import FourHeatEntity
-from .redpod import FAN_LEVELS, PHASE_OPTIONS, combustion_phase, decode_recipe
+from .redpod import (
+    FAN_LEVELS,
+    FAN_OUTPUT_STATES,
+    PHASE_OPTIONS,
+    combustion_phase,
+    decode_recipe,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,7 +75,7 @@ PANEL_SENSORS = {
 
 
 class FourHeatPanelSensor(FourHeatEntity, SensorEntity):
-    """Provide panel values without changing existing raw entity histories."""
+    """Provide the additional panel readings and their original register values."""
 
     def __init__(self, coordinator, name, register):
         key, icon = PANEL_SENSORS[register]
@@ -120,6 +126,16 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
         )
         if coordinator.redpod and sensor_type in UNIDENTIFIED_REDPOD_REGISTERS:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        # Keep the original entity IDs and names. Reuse the panel translations
+        # for the same operating phases on the existing combustion sensor.
+        if coordinator.redpod and sensor_type == COMBUSTION_TYPE:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_translation_key = "combustion_phase"
+            self._attr_options = PHASE_OPTIONS
+        if coordinator.redpod and sensor_type == HEATING_FAN_OUTPUT_TYPE:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_translation_key = "heating_fan_output"
+            self._attr_options = list(FAN_OUTPUT_STATES.values())
         self._name = name
         self.type = sensor_type
         self.coordinator = coordinator
@@ -140,7 +156,15 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
             return None  # Evita di inviare valori non validi
 
         try:
-            raw_value = self.coordinator.data[self.type][0]  # Ottiene il valore grezzo
+            raw_value, marker = self.coordinator.data[self.type]
+
+            if self.coordinator.redpod:
+                if self.type == ROOM_FAN_SETTING_TYPE and raw_value == 6:
+                    return "Auto"
+                if self.type == COMBUSTION_TYPE:
+                    return combustion_phase(self.coordinator.data) if marker == "J" else None
+                if self.type == HEATING_FAN_OUTPUT_TYPE:
+                    return FAN_OUTPUT_STATES.get(raw_value) if marker == "J" else None
 
             # Controlla se il valore è None o non valido
             if raw_value is None:

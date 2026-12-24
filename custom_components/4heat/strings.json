@@ -62,6 +62,17 @@
           "p5": "P5"
         }
       },
+      "heating_fan_output": {
+        "name": "Heating fan output",
+        "state": {
+          "off": "Off",
+          "level_1": "Estimated level 1",
+          "level_2": "Estimated level 2",
+          "level_3": "Estimated level 3",
+          "level_4": "Estimated level 4",
+          "level_5": "Estimated level 5"
+        }
+      },
       "room_fan_level": {
         "name": "Estimated room fan level"
       },

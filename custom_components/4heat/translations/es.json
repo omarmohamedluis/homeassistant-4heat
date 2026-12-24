@@ -61,6 +61,17 @@
           "p5": "P5"
         }
       },
+      "heating_fan_output": {
+        "name": "Salida del ventilador ambiente",
+        "state": {
+          "off": "Apagado",
+          "level_1": "Nivel estimado 1",
+          "level_2": "Nivel estimado 2",
+          "level_3": "Nivel estimado 3",
+          "level_4": "Nivel estimado 4",
+          "level_5": "Nivel estimado 5"
+        }
+      },
       "room_fan_level": {
         "name": "Nivel estimado del ventilador ambiente"
       },

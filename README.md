@@ -136,7 +136,7 @@ value and access marker remain available in the sensor attributes.
 | `30002` | Error | Current error code; 0 = no error. Decoded error descriptions are shown when known. |
 | `30005` | Exhaust temperature | Flue gas temperature, in °C. |
 | `30006` | Room temperature | Measured room temperature, in °C. |
-| `30011` | Combustion power | Numeric operating code. P1–P5 in Run. Interpret with `30001` in other phases. |
+| `30011` | Combustion power | P1–P5 in Run. The four-button profile uses `30001` to identify other phases. |
 | `30138` | Room target temperature | Thermostat set point readback, in °C. Written through `20493`. |
 
 Read/write mapping, fan settings and `20119` were independently checked on a
@@ -173,7 +173,7 @@ different controller variants and have not all been validated on the P0147.
 | `30004` | Ignition | Ignition information; raw value. |
 | `30007` | Inputs | Controller inputs; raw value. |
 | `30008` | Combustion fan | Combustion fan setting; raw value. |
-| `30009` | Heating fan output | Current heating fan output as reported by the board, shown as a raw value. |
+| `30009` | Heating fan output | Raw fan output on the generic profile. Estimated level on the four-button profile. |
 | `30012` | Puffer temperature | Buffer tank temperature, in °C. |
 | `30017` | Boiler water | Boiler water temperature, in °C. |
 | `30020` | Water pressure | Water pressure, in mbar. |
@@ -200,16 +200,31 @@ mode uses the older on/off commands and does not expose error reset.
 On the P0147, combustion power `20364` has five manual levels: **1–5 = P1–P5**,
 **6 = Auto**. The Power Setting sensor now displays **Auto** for `6`; the raw
 number is still available in `num_val`. The existing `7 = Auto` label remains as
-a legacy alias. Fan settings are kept numeric; their `6` also means Auto on the
-P0147 and is independent of combustion power.
+a legacy alias. On the four-button profile the **Room fan setting** sensor
+also shows **Auto** for `6`, independently of combustion power.
 
 ### Fan and combustion settings
 
 On the P0147, **Power Setting** and **Room fan setting** show the selected
 settings. For both, values 1–5 select a manual level and 6 selects Auto.
-**Combustion power** shows the actual combustion level while the stove is
-running. **Heating fan output** shows the room fan output as reported by the
-board. The integration reads `30009` directly when the normal snapshot omits it.
+With the four-button profile enabled, the existing sensors show these values
+after the next refresh. Existing entity IDs and previously recorded history
+are preserved. The generic profile keeps the original numeric readings.
+
+| Existing sensor | Display | State in templates |
+| --- | --- | --- |
+| Room fan setting | 1–5 or Auto | `1`–`5` or `Auto` |
+| Combustion power | P1–P5 during operation, otherwise the current phase | `p1`–`p5`, `check_up`, `off`, `blocked`, `standby`, etc. |
+| Heating fan output | Off or estimated level 1–5 | `off` or `level_1`–`level_5` |
+
+**Automation compatibility.** For comparisons with board codes such as
+`6`, `110` or `132`, use the sensor's `num_val` attribute. For example,
+`{{ state_attr('sensor.salon_pellets_heating_fan_output', 'num_val') }}`
+returns the original output. The AIR selector still accepts `1`–`5` and
+lowercase `auto`. The separate **Estimated room fan level** sensor remains
+numeric for charts and numeric triggers.
+
+The integration reads `30009` directly when the normal snapshot omits it.
 Changing only AIR from Auto to 5 changed `20575` from 6 to 5 while `20364`
 remained 6. With the stove off, the output stayed at 0. The output unit is
 unconfirmed on this board. The estimated level uses the following observations.
@@ -218,8 +233,8 @@ unconfirmed on this board. The estimated level uses the following observations.
 | --- | --- | --- | --- | --- | --- | --- |
 | Estimated room fan level | 0 | 1 | 2 | 3 | 4 | 5 |
 
-Other outputs leave the estimate unavailable. The raw output sensor stays
-numeric. Room fan level and combustion power can differ, especially during
+Unrecognized outputs show an unknown state on **Heating fan output** with
+the raw value in `num_val`. Room fan level and combustion power can differ during
 transitions. On the observed stove, `30011` returned 120 during checks, 0
 during stabilization, 9 during modulation, 7 during shutdown or standby and
 110 in OFF, Block and some transitions. **110 is not a temperature or a power

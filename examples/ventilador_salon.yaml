@@ -1,0 +1,31 @@
+alias: Ventilador del salón según temperatura de humos
+triggers:
+  - trigger: state
+    entity_id:
+      - sensor.salon_pellets_exhaust_temperature
+      - select.salon_pellets_ajustar_ventilador_ambiente_air
+    to: null
+  - trigger: homeassistant
+    event: start
+actions:
+  - variables:
+      air: select.salon_pellets_ajustar_ventilador_ambiente_air
+      t: "{{ states('sensor.salon_pellets_exhaust_temperature') | float(none) }}"
+  - condition: template
+    value_template: "{{ is_number(t) and has_value(air) }}"
+  - choose:
+      - conditions: "{{ t > 200 and not is_state(air, '5') }}"
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: "{{ air }}"
+            data:
+              option: "5"
+      - conditions: "{{ t < 200 and not is_state(air, 'auto') }}"
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: "{{ air }}"
+            data:
+              option: "auto"
+mode: queued

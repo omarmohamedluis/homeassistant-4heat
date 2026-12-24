@@ -10,6 +10,9 @@ from .const import (
 
 # Output plateaus observed on the P0147. This is not a tachometer.
 FAN_LEVELS = {0: 0, 112: 1, 132: 2, 153: 3, 171: 4, 190: 5}
+FAN_OUTPUT_STATES = {
+    raw: f"level_{level}" if level else "off" for raw, level in FAN_LEVELS.items()
+}
 PHASES = {
     0: "off", 1: "check_up", 2: "ignition", 3: "stabilization",
     4: "ignition", 6: "modulation", 7: "extinguishing", 8: "safety",

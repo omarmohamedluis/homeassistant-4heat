@@ -231,7 +231,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_phase_uses_state_and_keeps_raw_value(self):
         self.coordinator.redpod = True
         phase = (await self.entities(sensor))["combustion_phase"]
-        raw = sensor.FourHeatDevice(self.coordinator, "30011", "Pellets")
+        power = sensor.FourHeatDevice(self.coordinator, "30011", "Pellets")
         for mode, value, expected in (
             (0, 110, "off"), (9, 110, "blocked"), (11, 110, "standby"),
             (7, 7, "extinguishing"), (1, 120, "check_up"), (2, -1, "ignition"),
@@ -241,19 +241,44 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.data["30001"][0] = mode
             self.data["30011"][0] = value
             self.assertEqual(phase.native_value, expected)
-            self.assertEqual(raw.native_value, value)
-            self.assertEqual(raw.unique_id, "Pellets_30011")
+            self.assertEqual(power.native_value, expected)
+            self.assertEqual(power.extra_state_attributes["num_val"], value)
+            self.assertEqual(power.unique_id, "Pellets_30011")
+
+    def test_generic_sensors_keep_the_board_values(self):
+        for key in ("20575", "30011", "30009"):
+            entity = sensor.FourHeatDevice(self.coordinator, key, "Pellets")
+            self.assertEqual(entity.native_value, self.data[key][0])
+            self.assertIsNone(entity.device_class)
+
+    def test_room_fan_auto_keeps_raw_code_and_manual_levels(self):
+        self.coordinator.redpod = True
+        setting = sensor.FourHeatDevice(self.coordinator, "20575", "Pellets")
+        self.assertEqual(setting.unique_id, "Pellets_20575")
+        for value in (1, 2, 3, 4, 5, 6, 5):
+            self.data["20575"][0] = value
+            self.assertEqual(setting.native_value, "Auto" if value == 6 else value)
+            self.assertEqual(setting.extra_state_attributes["num_val"], value)
+            self.assertEqual(setting.extra_state_attributes["marker"], "B")
 
     async def test_fan_estimate_does_not_invent_new_plateaus(self):
         self.coordinator.redpod = True
         fan = (await self.entities(sensor))["room_fan_level"]
+        output_sensor = sensor.FourHeatDevice(self.coordinator, "30009", "Pellets")
+        self.assertEqual(output_sensor.unique_id, "Pellets_30009")
         for level, output in enumerate((0, 112, 132, 153, 171, 190)):
             self.data["30009"][0] = output
             self.assertEqual(fan.native_value, level)
             self.assertEqual(fan.extra_state_attributes["num_val"], output)
+            self.assertEqual(output_sensor.native_value, f"level_{level}" if level else "off")
+            self.assertEqual(output_sensor.extra_state_attributes["num_val"], output)
         self.data["30009"][0] = 110
         self.assertIsNone(fan.native_value)
         self.assertFalse(fan.available)
+        self.assertIsNone(output_sensor.native_value)
+        self.assertEqual(output_sensor.extra_state_attributes["num_val"], 110)
+        self.data.pop("30009")
+        self.assertFalse(output_sensor.available)
 
     async def test_hopper_alarm_uses_error_not_combustion_power(self):
         self.coordinator.redpod = True
