@@ -3,6 +3,75 @@
     "number": {
       "room_target_temperature": {
         "name": "Temperatura de demanda"
+      },
+      "set_pellet_recipe": {
+        "name": "Ajustar pellets (PELL)"
+      },
+      "set_air_recipe": {
+        "name": "Ajustar aire de combustión (UEnt)"
+      }
+    },
+    "binary_sensor": {
+      "hopper_alarm": {
+        "name": "Alarma del termostato de la cuba (Er01)"
+      }
+    },
+    "select": {
+      "combustion_setting": {
+        "name": "Ajustar potencia de combustión",
+        "state": {
+          "1": "P1",
+          "2": "P2",
+          "3": "P3",
+          "4": "P4",
+          "5": "P5",
+          "auto": "Auto"
+        }
+      },
+      "room_fan": {
+        "name": "Ajustar ventilador ambiente (AIR)",
+        "state": {
+          "1": "1",
+          "2": "2",
+          "3": "3",
+          "4": "4",
+          "5": "5",
+          "auto": "Auto"
+        }
+      }
+    },
+    "sensor": {
+      "combustion_phase": {
+        "name": "Fase de combustión",
+        "state": {
+          "off": "Apagada",
+          "check_up": "Comprobación",
+          "ignition": "Encendido",
+          "stabilization": "Estabilización",
+          "modulation": "Modulación",
+          "extinguishing": "Apagándose",
+          "safety": "Seguridad",
+          "blocked": "Bloqueada",
+          "recover_ignition": "Recuperación del encendido",
+          "standby": "En espera",
+          "p1": "P1",
+          "p2": "P2",
+          "p3": "P3",
+          "p4": "P4",
+          "p5": "P5"
+        }
+      },
+      "room_fan_level": {
+        "name": "Nivel estimado del ventilador ambiente"
+      },
+      "extractor_speed": {
+        "name": "Lectura del extractor de humos"
+      },
+      "pellet_recipe": {
+        "name": "Receta de pellets (PELL)"
+      },
+      "air_recipe": {
+        "name": "Receta de aire de combustión (UEnt)"
       }
     }
   },
@@ -22,6 +91,18 @@
     },
     "abort": {
       "host_exists": "Esta dirección IP ya está configurada"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Panel de cuatro botones",
+        "description": "Activa este perfil solo en una RedPod P0147 de cuatro botones. Las recetas afectan a la combustión. Comprueba los valores en pantalla antes de permitir cambios. Si ha saltado una protección, pide antes una revisión técnica.",
+        "data": {
+          "redpod_four_button": "RedPod P0147 de cuatro botones",
+          "edit_recipes": "Permitir editar recetas con la estufa apagada y sin alarmas"
+        }
+      }
     }
   }
 }

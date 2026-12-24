@@ -1,7 +1,10 @@
 # homeassistant-4heat
 
 Home Assistant integration for pellet stoves with a Tiemme 4Heat WiFi module,
-including an editable room temperature set point and RedPod P0147 register mappings.
+including an editable room temperature set point and an optional four-button
+RedPod P0147 profile. Enable the profile in the entry's **Configure** menu for
+power and AIR selectors, combustion phase, estimated fan level, the Er01
+alarm and PELL/UEnt readings. Recipe editing is disabled by default.
 
 ### Installation with Marketplace
 

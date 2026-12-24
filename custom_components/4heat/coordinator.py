@@ -1,21 +1,47 @@
-"""Provides the MYPV DataUpdateCoordinator."""
-from datetime import timedelta
-import logging
+"""Coordinate reads and writes to a single 4Heat module."""
 import asyncio
+import logging
 import threading
+from datetime import timedelta
+
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    DOMAIN, DATA_QUERY, ERROR_QUERY,
-    RESULT_ERROR, CONF_MODE, MODES, MODE_TYPE, ERROR_TYPE,
-    HEATING_FAN_OUTPUT_QUERY, HEATING_FAN_OUTPUT_TYPE, ROOM_FAN_SETTING_TYPE,
+    CONF_EDIT_RECIPES,
+    CONF_MODE,
+    CONF_REDPOD,
+    DATA_QUERY,
+    DOMAIN,
+    ERROR_QUERY,
+    ERROR_TYPE,
+    EXTRACTOR_TYPE,
+    HEATING_FAN_OUTPUT_QUERY,
+    HEATING_FAN_OUTPUT_TYPE,
+    LEVEL_SETTINGS,
+    MODE_TYPE,
+    MODES,
+    RECIPES,
+    RESULT_ERROR,
+    ROOM_FAN_SETTING_TYPE,
+    UNIDENTIFIED_REDPOD_REGISTERS,
 )
-from .protocol import FourHeatProtocolError, exchange, write_value
+from .protocol import FourHeatProtocolError, exchange, read_query, write_value
+from .redpod import can_change_setting, encode_recipe
 
 _LOGGER = logging.getLogger(__name__)
+
+_REDPOD_READS = {
+    HEATING_FAN_OUTPUT_TYPE: "J",
+    EXTRACTOR_TYPE: "J",
+    **dict.fromkeys(RECIPES, "B"),
+}
+_REDPOD_QUERY = read_query(
+    f"I{HEATING_FAN_OUTPUT_TYPE}", f"I{EXTRACTOR_TYPE}", *(f"A{r}" for r in RECIPES)
+)
 
 
 def _parse_readings(items: list[str]) -> dict:
@@ -24,25 +50,30 @@ def _parse_readings(items: list[str]) -> dict:
     for item in items[2:]:
         if len(item) != 18 or not item[1:6].isascii() or not item[1:6].isdigit():
             continue
-        try:
-            value = int(item[6:])
-        except ValueError:
+        digits = item[6:].removeprefix("-")
+        if not digits.isascii() or not digits.isdigit():
             _LOGGER.debug("Ignoring invalid 4Heat reading: %s", item)
             continue
-        readings[item[1:6]] = [value, item[0]]
+        readings[item[1:6]] = [int(item[6:]), item[0]]
     return readings
 
 
 class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching 4heat data."""
 
-    def __init__(self, hass: HomeAssistant, *, config: dict, options: dict, id: str):
+    redpod = False
+    edit_recipes = False
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry):
         """Initialize global 4heat data updater."""
+        config, options = entry.data, entry.options
         self._host = config[CONF_HOST]
         self._io_lock = threading.Lock()
+        self.redpod = options.get(CONF_REDPOD, False)
+        self.edit_recipes = self.redpod and options.get(CONF_EDIT_RECIPES, False)
         self._mode = False
         self.swiches = [MODE_TYPE]
-        self.stove_id = id
+        self.stove_id = entry.entry_id
 
         if CONF_MODE in config:
             self._mode = config[CONF_MODE]
@@ -65,6 +96,7 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=update_interval,
         )
@@ -83,21 +115,25 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
             if not current:
                 raise FourHeatProtocolError("No valid readings returned by 4Heat")
 
-            if ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current:
+            if self.redpod or (
+                ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current
+            ):
+                query = _REDPOD_QUERY if self.redpod else HEATING_FAN_OUTPUT_QUERY
+                expected = _REDPOD_READS if self.redpod else {HEATING_FAN_OUTPUT_TYPE: "J"}
                 try:
                     with self._io_lock:
-                        reply = exchange(
-                            self._host, HEATING_FAN_OUTPUT_QUERY,
-                            timeout=4, connect_delay=0.5,
-                        )
+                        reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
                 except (OSError, FourHeatProtocolError) as err:
-                    _LOGGER.debug("Could not read heating fan output: %s", err)
+                    _LOGGER.debug("Could not read additional registers: %s", err)
                 else:
                     if reply and reply[0] == "SEC":
-                        output = _parse_readings(reply).get(HEATING_FAN_OUTPUT_TYPE)
-                        if output and output[1] == "J":
-                            current[HEATING_FAN_OUTPUT_TYPE] = output
+                        for key, reading in _parse_readings(reply).items():
+                            if expected.get(key) == reading[1]:
+                                current.setdefault(key, reading)
 
+            # Never enable panel controls with a previous mode, error or setting.
+            if self.redpod:
+                return current
             readings = dict(self.data or {})
             # A previous output reading cannot represent the current fan output.
             readings.pop(HEATING_FAN_OUTPUT_TYPE, None)
@@ -150,11 +186,55 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
         return True
 
 
+    async def async_set_recipe(self, register, value):
+        """Only signed menu steps from the opt-in recipe controls are accepted."""
+        if not self.edit_recipes or register not in RECIPES:
+            raise HomeAssistantError("Recipe editing is disabled")
+        try:
+            raw = encode_recipe(value)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        await self._async_write(register, raw, check_panel=True)
+
     async def async_set_value(self, id, value) -> bool:
+        """Keep raw recipe writes out of the generic set_value action."""
+        if self.redpod and id in UNIDENTIFIED_REDPOD_REGISTERS:
+            raise HomeAssistantError("Unidentified RedPod registers are read-only")
+        if id in RECIPES:
+            raise HomeAssistantError("Use the four-button recipe controls")
+        panel = self.redpod and id in LEVEL_SETTINGS
+        if panel and (isinstance(value, bool) or value not in range(1, 7)):
+            raise HomeAssistantError("Expected a level between 1 and 6")
+        return await self._async_write(id, value, check_panel=panel)
+
+    async def _async_write(self, id, value, *, check_panel) -> bool:
         """Write a value without blocking HA or hiding rejected commands."""
         def set_value():
             with self._io_lock:
-                write_value(self._host, id, value)
+                if check_panel:
+                    # The last HA poll can be a minute old. Recheck under the same
+                    # lock as the write, without retrying a rejected command.
+                    query = read_query(f"I{MODE_TYPE}", f"I{ERROR_TYPE}", f"A{id}")
+                    reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
+                    if (
+                        reply[:2] != ["SEC", "3"]
+                        or len(reply) != 5
+                        or not can_change_setting(_parse_readings(reply), id)
+                    ):
+                        raise FourHeatProtocolError("The stove is not ready for this change")
+                write_value(self._host, id, value, connect_delay=0.5 if check_panel else 0)
+                if check_panel:
+                    reply = exchange(
+                        self._host, read_query(f"A{id}"), timeout=4, connect_delay=0.5
+                    )
+                    if (
+                        reply[:2] != ["SEC", "1"]
+                        or len(reply) != 3
+                        or _parse_readings(reply).get(id) != [value, "B"]
+                    ):
+                        raise FourHeatProtocolError(
+                            "Write acknowledged but unconfirmed. Verify the panel before retrying"
+                        )
 
         try:
             await self.hass.async_add_executor_job(set_value)

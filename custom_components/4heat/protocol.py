@@ -12,6 +12,17 @@ class FourHeatProtocolError(Exception):
     """The module returned an invalid response or rejected a write."""
 
 
+def read_query(*registers: str) -> bytes:
+    """Create a single read-only SEC batch."""
+    if any(len(r) != 6 or r[0] not in "ACI" or not r[1:].isascii() or not r[1:].isdigit()
+           for r in registers):
+        raise ValueError("Expected read requests with a five-digit ID")
+    return json.dumps(
+        ["SEC", str(len(registers)), *(f"{r}000000000000" for r in registers)],
+        separators=(",", ":"),
+    ).encode("ascii")
+
+
 def exchange(
     host: str,
     query: bytes,
@@ -42,7 +53,9 @@ def exchange(
     return items
 
 
-def write_value(host: str, reading_id: str, value: int | float) -> None:
+def write_value(
+    host: str, reading_id: str, value: float, *, connect_delay: float = 0
+) -> None:
     """Write an unsigned integer and require the matching acknowledgement."""
     if (
         not isinstance(reading_id, str)
@@ -62,7 +75,7 @@ def write_value(host: str, reading_id: str, value: int | float) -> None:
 
     value = int(value)
     command = f'["SEC","1","B{reading_id}{value:012d}"]'.encode("ascii")
-    items = exchange(host, command)
+    items = exchange(host, command, connect_delay=connect_delay)
     if len(items) >= 3 and items[0] == "SEC":
         for item in items[2:]:
             if (

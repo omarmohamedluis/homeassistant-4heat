@@ -1,11 +1,17 @@
 """The 4Heat integration."""
 
 import logging
+
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    MODE_NAMES, SENSOR_TYPES, DOMAIN, DATA_COORDINATOR, MODE_TYPE, ERROR_TYPE
+    DATA_COORDINATOR,
+    DOMAIN,
+    ERROR_TYPE,
+    MODE_NAMES,
+    MODE_TYPE,
+    SENSOR_TYPES,
 )
 from .coordinator import FourHeatDataUpdateCoordinator
 
@@ -17,15 +23,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator: FourHeatDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id][
         DATA_COORDINATOR
     ]
-    entities = []
-
-    for sensorId in coordinator.swiches:
-        try:
-            entities.append(FourHeatSwitch(coordinator, sensorId, entry.title))
-        except:
-            _LOGGER.debug(f"Error adding {sensorId}")
-
-    async_add_entities(entities)
+    async_add_entities(
+        FourHeatSwitch(coordinator, register, entry.title) for register in coordinator.swiches
+    )
 
 
 class FourHeatSwitch(CoordinatorEntity, SwitchEntity):
@@ -37,6 +37,7 @@ class FourHeatSwitch(CoordinatorEntity, SwitchEntity):
         self._sensor = SENSOR_TYPES[sensor_type][0]
         self._name = name
         self.type = sensor_type
+        self._attr_icon = "mdi:power" if sensor_type == MODE_TYPE else "mdi:alert-remove-outline"
         self.coordinator = coordinator
         self._last_value = None
         self.serial_number = coordinator.serial_number
@@ -62,8 +63,6 @@ class FourHeatSwitch(CoordinatorEntity, SwitchEntity):
         """Turn the switch on."""
         if self.type == MODE_TYPE:
             await self.coordinator.async_turn_on()
-        elif self.type == ERROR_TYPE:
-            None
         await self.coordinator.async_request_refresh()
         self.async_write_ha_state()
 
@@ -105,6 +104,6 @@ class FourHeatSwitch(CoordinatorEntity, SwitchEntity):
             else:
                 return None
 
-        except Exception as ex:
+        except (KeyError, TypeError, IndexError) as ex:
             _LOGGER.error(ex)
             return None

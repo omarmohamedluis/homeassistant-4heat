@@ -1,25 +1,29 @@
 """ Integration for 4heat"""
+import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-import logging
-
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-from homeassistant.core import HomeAssistant, valid_entity_id
 from homeassistant.const import (
     CONF_HOST,
-    CONF_NAME,
     CONF_MONITORED_CONDITIONS,
+    CONF_NAME,
     Platform,
 )
-import homeassistant.helpers.config_validation as cv
+from homeassistant.core import HomeAssistant, valid_entity_id
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
-from homeassistant.exceptions import ConfigEntryNotReady
-
-
-from .const import ATTR_MARKER, ATTR_READING_ID, ATTR_STOVE_ID, DOMAIN, DATA_COORDINATOR, CONF_MODE
+from .const import (
+    ATTR_MARKER,
+    ATTR_READING_ID,
+    ATTR_STOVE_ID,
+    CONF_MODE,
+    DATA_COORDINATOR,
+    DOMAIN,
+)
 from .coordinator import FourHeatDataUpdateCoordinator
 
-_LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.NUMBER]
+PLATFORMS = [
+    Platform.SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.SELECT, Platform.BINARY_SENSOR
+]
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -54,12 +58,7 @@ async def async_setup(hass, config):
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Load the saved entities."""
-    coordinator = FourHeatDataUpdateCoordinator(
-        hass,
-        config=entry.data,
-        options=entry.options,
-        id=entry.entry_id,
-    )
+    coordinator = FourHeatDataUpdateCoordinator(hass, entry)
 
     await coordinator.async_refresh()
 
@@ -72,34 +71,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
 
     async def async_handle_set_value(call):
-        """Handle the service call to set a value."""
-        entity_id = call.data.get('entity_id', '')
-        value = call.data.get('value', 5)        
-        val = 1
+        """Only write explicit values to writable raw sensors."""
+        entity_id = call.data.get("entity_id", "")
+        state = hass.states.get(entity_id) if valid_entity_id(entity_id) else None
+        attrs = state.attributes if state else {}
+        runtime = hass.data[DOMAIN].get(attrs.get(ATTR_STOVE_ID))
+        if not runtime or attrs.get(ATTR_MARKER) != "B" or ATTR_READING_ID not in attrs:
+            raise HomeAssistantError("Select a writable 4Heat sensor")
+
+        value = call.data.get("value")
+        if isinstance(value, str) and valid_entity_id(value):
+            source = hass.states.get(value)
+            value = source.state if source else None
         if isinstance(value, str):
-            if value.isnumeric():
-                val = int(value)
-            elif valid_entity_id(value):
-                val = int(float(hass.states.get(value).state))
-        else:
-            val = value
+            try:
+                value = float(value)
+            except ValueError as err:
+                raise HomeAssistantError("Expected a numeric setting") from err
+        target = runtime[DATA_COORDINATOR]
+        await target.async_set_value(attrs[ATTR_READING_ID], value)
+        await target.async_request_refresh()
 
-        if valid_entity_id(entity_id):
-            e_id = hass.states.get(entity_id)
-            if e_id.attributes[ATTR_MARKER] == 'B':
-                c = hass.data[DOMAIN][e_id.attributes[ATTR_STOVE_ID]][DATA_COORDINATOR]
-                await c.async_set_value(e_id.attributes[ATTR_READING_ID], val)
-                await c.async_request_refresh()
-            else:
-                _LOGGER.error(f'"{entity_id}" is not valid to be set')
-        else:
-            _LOGGER.error(f'"{entity_id}" is no valid entity ID')
-
-    
     hass.services.async_register(DOMAIN, "set_value", async_handle_set_value)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
+
+
+async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry):
+    """Apply profile options on all supported Home Assistant versions."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):

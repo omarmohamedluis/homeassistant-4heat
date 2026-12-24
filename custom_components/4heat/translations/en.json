@@ -3,6 +3,75 @@
     "number": {
       "room_target_temperature": {
         "name": "Room target temperature"
+      },
+      "set_pellet_recipe": {
+        "name": "Adjust pellet feed (PELL)"
+      },
+      "set_air_recipe": {
+        "name": "Adjust combustion air (UEnt)"
+      }
+    },
+    "binary_sensor": {
+      "hopper_alarm": {
+        "name": "Pellet hopper safety thermostat (Er01)"
+      }
+    },
+    "select": {
+      "combustion_setting": {
+        "name": "Set combustion power",
+        "state": {
+          "1": "P1",
+          "2": "P2",
+          "3": "P3",
+          "4": "P4",
+          "5": "P5",
+          "auto": "Auto"
+        }
+      },
+      "room_fan": {
+        "name": "Set room fan (AIR)",
+        "state": {
+          "1": "1",
+          "2": "2",
+          "3": "3",
+          "4": "4",
+          "5": "5",
+          "auto": "Auto"
+        }
+      }
+    },
+    "sensor": {
+      "combustion_phase": {
+        "name": "Combustion phase",
+        "state": {
+          "off": "Off",
+          "check_up": "Check-up",
+          "ignition": "Ignition",
+          "stabilization": "Stabilization",
+          "modulation": "Modulation",
+          "extinguishing": "Shutting down",
+          "safety": "Safety",
+          "blocked": "Blocked",
+          "recover_ignition": "Recovering ignition",
+          "standby": "Standby",
+          "p1": "P1",
+          "p2": "P2",
+          "p3": "P3",
+          "p4": "P4",
+          "p5": "P5"
+        }
+      },
+      "room_fan_level": {
+        "name": "Estimated room fan level"
+      },
+      "extractor_speed": {
+        "name": "Exhaust fan reading"
+      },
+      "pellet_recipe": {
+        "name": "Pellet feed recipe (PELL)"
+      },
+      "air_recipe": {
+        "name": "Combustion air recipe (UEnt)"
       }
     }
   },
@@ -22,6 +91,18 @@
     },
     "abort": {
       "host_exists": "This host is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Four-button panel",
+        "description": "Only enable this profile for the RedPod P0147 with a four-button panel. Recipes affect combustion. Verify their readings on the display before enabling edits. Have any safety trips checked by a technician first.",
+        "data": {
+          "redpod_four_button": "RedPod P0147 with four buttons",
+          "edit_recipes": "Allow recipe changes when off and free of alarms"
+        }
+      }
     }
   }
 }

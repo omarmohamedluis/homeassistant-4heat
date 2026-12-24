@@ -1,8 +1,8 @@
 # homeassistant-4heat
 
 Home Assistant integration for pellet stoves with a Tiemme 4Heat WiFi module.
-This fork adds an editable room temperature set point and register mappings for
-the RedPod P0147.
+This fork adds an editable room temperature set point and an optional profile for
+the four-button RedPod P0147.
 
 ### Installation with Marketplace (recommended)
 
@@ -44,6 +44,49 @@ Open **Settings → Devices & services → Add integration**, search for **4Heat
 enter the WiFi module's IP address and a name for the stove. Reserving the module's
 IP address in your router prevents it from changing.
 
+### Four-button RedPod P0147
+
+After updating and restarting Home Assistant, open **Settings → Devices & services
+→ 4Heat → Configure** on the existing entry. Enable **RedPod P0147 with four
+buttons** and save. In Spanish, open **Ajustes → Dispositivos y servicios →
+4Heat → Configurar → RedPod P0147 de cuatro botones**. The entry reloads in
+place. Other stoves keep the generic profile by default. When you disable
+the profile or recipe editing, Home Assistant may retain the corresponding
+entities as unavailable. Enabling the option again reuses their IDs.
+
+| Panel or reading | Home Assistant |
+| --- | --- |
+| Power (B2) | Select P1–P5 or Auto independently of the room fan. |
+| AIR (B2 + B4) | Select room fan level 1–5 or Auto. |
+| PELL (B3) | Read the pellet feed correction in whole steps from −7 to +7. |
+| UEnt (B4) | Read the combustion air correction in whole steps from −7 to +7. |
+| Combustion phase | Shows P1–P5 while running and the operating phase at other times. |
+| Estimated room fan level | Converts known output values into levels 0–5. |
+| Exhaust fan reading | Raw extractor feedback from `30025`. |
+| Pellet hopper safety thermostat (Er01) | Read-only problem sensor. Active while the board reports error 1. |
+
+**Safety.** Er01 is the pellet hopper thermostat protection on this model.
+If it trips, leave the stove off and contact a service technician before
+restarting, resetting or changing combustion settings. The manufacturer
+lists inadequate ventilation, room fan failure and thermostat failure as
+possible causes. See the [P0147 manual, Mod.845-G, section 16](https://welcome.red-pod.com/manuais/man-redpod-p0147-mod845-g-pt.pdf#page=65)
+or printed page 63 of the Spanish edition. The reported fan output cannot
+confirm physical airflow. The integration never resets an alarm automatically.
+
+Recipes are **read-only by default**. The four-button menu is described on
+printed pages 55–57 of the Spanish Mod.845-G manual. Compare both readings
+with the display before enabling **Allow recipe changes when off and free of
+alarms** in Configure. The two optional number controls appear under
+**Configuration**. They require OFF, error 0 and a recognized writable reading.
+The level selectors are available in OFF, Run, Run M, Modulation and Standby
+with no active errors. Each change rechecks the panel, sends one command and
+verifies its acknowledgement and readback. If verification fails, check the
+display before trying again. Enabling the profile sends no setting changes.
+
+Panel readings have been checked on a physical P0147. Writes were tested
+only against a simulated module. The profile uses one additional read batch
+per poll in place of the generic fan output query.
+
 ### Room target temperature
 
 After installing or updating this integration, restart Home Assistant. A **Room
@@ -65,10 +108,12 @@ It requests fresh readings after an acknowledged write; an error is reported if
 the module rejects the command or cannot be reached. Changing the set point does
 not change the stove's power mode or send an on/off command.
 
-The P0147 manual describes thermostat regulation in automatic mode: it reduces
-power after reaching 1 °C above the set point. Manual mode keeps the selected
-power. The set point alone does not guarantee that a stove in manual mode will
-stop or modulate.
+The thermometer shows measured room temperature, the thermostat shows set
+point readback and the thermostat with a gear edits the set point. On models
+with a working external radio controller, the radio thermostat can take
+precedence over the internal panel. See Mod.845-G, Spanish edition, printed
+pages 51 and 57. A successful readback alone cannot establish which thermostat
+controls modulation.
 
 ### Identified registers
 
@@ -81,6 +126,8 @@ value and access marker remain available in the sensor attributes.
 | --- | --- | --- |
 | `20118` | Service counter | Service counter St; zero alone is not a maintenance alarm. |
 | `20119` | Service time remaining | Hours until maintenance on the RedPod P0147, in h. |
+| `20185` | UEnt | Combustion air recipe, −7 to +7 menu steps. |
+| `20189` | PELL | Pellet feed recipe, −7 to +7 menu steps. |
 | `20364` | Power Setting | Selected combustion power: 1–5 = P1–P5, 6 = Auto on the P0147. |
 | `20493` | Room temperature set point | Writable room thermostat setting, in °C. |
 | `20575` | Room fan setting | Convection fan setting: 1–5 manual, 6 = Auto on the P0147. Separate from combustion power. |
@@ -89,7 +136,7 @@ value and access marker remain available in the sensor attributes.
 | `30002` | Error | Current error code; 0 = no error. Decoded error descriptions are shown when known. |
 | `30005` | Exhaust temperature | Flue gas temperature, in °C. |
 | `30006` | Room temperature | Measured room temperature, in °C. |
-| `30011` | Combustion power | Actual power level while running; other values can represent combustion phases. Kept numeric. |
+| `30011` | Combustion power | Numeric operating code. P1–P5 in Run. Interpret with `30001` in other phases. |
 | `30138` | Room target temperature | Thermostat set point readback, in °C. Written through `20493`. |
 
 Read/write mapping, fan settings and `20119` were independently checked on a
@@ -98,6 +145,13 @@ The [original 4Heat protocol investigation](https://community.home-assistant.io/
 also discusses the `20118` service counter. Meanings can vary with controller
 firmware; confirm them against your display when using other stove models.
 The P0147 manual specifies a maintenance reminder at 2100 operating hours.
+
+The [RS232 register notes](https://www.scribd.com/document/971022368/Comunicacion-4heat-RS232-Ingles)
+identify PELL and UEnt. On the four-button unit, the display matched
+`20189 = 65530` (−6) and `20185 = 3` (+3). This profile uses unsigned 16-bit
+representations 65529–65535 for −7 through −1 and 0–7 for nonnegative steps.
+Other encodings remain unavailable. These steps are not percentages.
+`20908` is a separate reading and has no control here.
 
 #### Registers identified by the existing integration
 
@@ -156,10 +210,24 @@ settings. For both, values 1–5 select a manual level and 6 selects Auto.
 **Combustion power** shows the actual combustion level while the stove is
 running. **Heating fan output** shows the room fan output as reported by the
 board. The integration reads `30009` directly when the normal snapshot omits it.
-On the P0147 it returned 171 in one sample and 190 in another while the fan
-setting was Auto. The unit has yet to be verified on that model.
+Changing only AIR from Auto to 5 changed `20575` from 6 to 5 while `20364`
+remained 6. With the stove off, the output stayed at 0. The output unit is
+unconfirmed on this board. The estimated level uses the following observations.
+
+| `30009` | 0 | 112 | 132 | 153 | 171 | 190 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Estimated room fan level | 0 | 1 | 2 | 3 | 4 | 5 |
+
+Other outputs leave the estimate unavailable. The raw output sensor stays
+numeric. Room fan level and combustion power can differ, especially during
+transitions. On the observed stove, `30011` returned 120 during checks, 0
+during stabilization, 9 during modulation, 7 during shutdown or standby and
+110 in OFF, Block and some transitions. **110 is not a temperature or a power
+percentage.** The phase sensor uses `30001` to distinguish these states.
 
 `20364`, `20575`, and `20614` are reported with the writable marker `B`.
+Use the selectors on the four-button profile. The generic `4heat.set_value`
+action rejects recipe registers.
 To change a setting, open **Developer tools → Actions** and run
 `4heat.set_value` with the corresponding sensor in the **Entity ID** field and
 a supported **Value**. For example, select **Room fan setting** and enter `6`
@@ -177,9 +245,16 @@ This reset is separate from resetting the maintenance hours counter.
 
 ### Registers still under investigation
 
-`30046`, `30139`, `30142`, `30143`, `20369` and `20570` remain unknown. In
-particular, `30142=10` and `30143=40` are not sufficient evidence that they are
-thermostat limits and are not used to set the control's bounds.
+On the four-button profile these six raw sensors appear under Diagnostics.
+None changed when AIR was switched from Auto to 5. The profile prevents
+writes to all six, including those that carry the module's `B` marker.
+
+| Register | Observed value | Marker | Evidence |
+| --- | --- | --- | --- |
+| `20369` | 5 | B | Repeated three times in the snapshot. Its role is unknown. |
+| `20570` | 1 | B | Unchanged across the AIR change. |
+| `30046`, `30139` | 0 | J | No confirmed meaning or unit. |
+| `30142`, `30143` | 10, 40 | J | Repeated together. Insufficient evidence to use them as thermostat limits. |
 
 ### Downloading diagnostics
 

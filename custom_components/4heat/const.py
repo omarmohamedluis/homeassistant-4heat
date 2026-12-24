@@ -2,10 +2,10 @@
 from datetime import timedelta
 
 from homeassistant.const import (
-    UnitOfTemperature,
     UnitOfPressure,
-    UnitOfVolumeFlowRate,
+    UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolumeFlowRate,
 )
 
 DOMAIN = "4heat"
@@ -26,6 +26,8 @@ ON_CMD_OLD = b'["SEC","1","0"]' # ON
 
 MODES = [[ON_CMD, OFF_CMD, UNBLOCK_CMD], [ON_CMD_OLD, OFF_CMD_OLD, None]]
 CONF_MODE = 'mode'
+CONF_REDPOD = "redpod_four_button"
+CONF_EDIT_RECIPES = "edit_recipes"
 CMD_MODE_OPTIONS = ['Full set (default)', 'Limited set']
 
 RESULT_VALS = 'SEC'
@@ -43,8 +45,16 @@ MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=50)
 MODE_TYPE = "30001"
 ERROR_TYPE = "30002"
 POWER_TYPE = "20364"
+COMBUSTION_TYPE = "30011"
 ROOM_FAN_SETTING_TYPE = "20575"
 HEATING_FAN_OUTPUT_TYPE = "30009"
+EXTRACTOR_TYPE = "30025"
+PELLET_RECIPE = "20189"
+AIR_RECIPE = "20185"
+RECIPES = {PELLET_RECIPE: "pellet_recipe", AIR_RECIPE: "air_recipe"}
+LEVEL_SETTINGS = {POWER_TYPE: "combustion_setting", ROOM_FAN_SETTING_TYPE: "room_fan"}
+LEVEL_OPTIONS = ("1", "2", "3", "4", "5", "auto")
+UNIDENTIFIED_REDPOD_REGISTERS = {"20369", "20570", "30046", "30139", "30142", "30143"}
 HEATING_FAN_OUTPUT_QUERY = b'["SEC","1","I30009000000000000"]'
 ROOM_TARGET_READ_TYPE = "30138"
 ROOM_TARGET_WRITE_TYPE = "20493"
@@ -54,22 +64,22 @@ MIN_ROOM_TARGET_TEMPERATURE = 5
 MAX_ROOM_TARGET_TEMPERATURE = 40
 
 SENSOR_TYPES = {
-    "30001": ["State", None, ""],
-    "30002": ["Error", None, ""],
+    MODE_TYPE: ["State", None, "mdi:stove"],
+    ERROR_TYPE: ["Error", None, "mdi:alert-circle-outline"],
     "30003": ["Timer", None, ""],
     "30004": ["Ignition", None, ""],
-    "30005": ["Exhaust temperature", UnitOfTemperature.CELSIUS, ""],
-    "30006": ["Room temperature", UnitOfTemperature.CELSIUS, ""],
+    "30005": ["Exhaust temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer-high"],
+    "30006": ["Room temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer"],
     "30007": ["Inputs", None, ""],
     "30008": ["Combustion fan", None, ""], #RPM
     HEATING_FAN_OUTPUT_TYPE: ["Heating fan output", None, "mdi:fan"],
-    "30011": ["Combustion power", None, ""],
+    COMBUSTION_TYPE: ["Combustion power", None, "mdi:fire"],
     "30012": ["Puffer temperature", UnitOfTemperature.CELSIUS, ""],
     "30015": ["UN 30015", None, ""],
     "30017": ["Boiler water", UnitOfTemperature.CELSIUS, ""],
     "30020": ["Water pressure", UnitOfPressure.MBAR, ""],
-    "30025": ["Comb.FanRealSpeed", None, ""],
-    "30026": ["Airstream", UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR, ""],
+    EXTRACTOR_TYPE: ["Comb.FanRealSpeed", None, "mdi:fan"],
+    "30026": ["Airstream", UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR, "mdi:weather-windy"],
     "30033": ["Exhaust depression", UnitOfPressure.PA, ""],
     "30040": ["UN 30040", None, ""],
     "30044": ["UN 30044", None, ""],
@@ -83,11 +93,11 @@ SENSOR_TYPES = {
     "20206": ["Maximum Range of Boiler", UnitOfTemperature.CELSIUS, ""],
     "20211": ["UN 20211", None, ""],
     "20225": ["UN 20225", None, ""],
-    "20364": ["Power Setting", None, ""],
+    POWER_TYPE: ["Power Setting", None, "mdi:fire-circle"],
     "20381": ["UN 20381", None, ""],
     "20365": ["UN 20365", None, ""],
     "20366": ["UN 20366", None, ""],
-    "20369": ["UN 20369", None, ""],
+    "20369": ["UN 20369", None, "mdi:help-circle-outline"],
     "20374": ["UN 20374", None, ""],
     "20385": ["UN 20385", None, ""],
     "20375": ["UN 20375", None, ""],
@@ -109,9 +119,9 @@ SENSOR_TYPES = {
     "20178": ["UN 20178", None, ""],
     "20179": ["UN 20179", None, ""],
 
-    "20493": ["Room temperature set point", UnitOfTemperature.CELSIUS, ""],
-    "30138": ["Room target temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer"],
-    "20570": ["UN 20570", None, ""],
+    ROOM_TARGET_WRITE_TYPE: ["Room temperature set point", UnitOfTemperature.CELSIUS, "mdi:thermostat"],
+    ROOM_TARGET_READ_TYPE: ["Room target temperature", UnitOfTemperature.CELSIUS, "mdi:thermostat"],
+    "20570": ["UN 20570", None, "mdi:help-circle-outline"],
     "20801": ["Heating power", None, ""],
     "20803": ["UN 20803", None, ""],
     "20813": ["UN 20813", None, ""],

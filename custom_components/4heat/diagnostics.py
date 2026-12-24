@@ -1,7 +1,6 @@
 """Read-only diagnostics for the local 4Heat module."""
 
 import asyncio
-import json
 import re
 from typing import Any
 
@@ -9,7 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import DATA_COORDINATOR, DATA_QUERY, DOMAIN
-from .protocol import FourHeatProtocolError
+from .protocol import FourHeatProtocolError, read_query
 
 _DIAGNOSTIC_REGISTERS = (
     "C10000",  # Board product code.
@@ -24,12 +23,11 @@ _DIAGNOSTIC_REGISTERS = (
     "I40016",
     "I50001",
     "I50010",
+    "A20189",  # Four-button PELL.
+    "A20185",  # Four-button UEnt.
+    "A20908",  # rAir on some boards. Distinct from the AIR menu.
 )
-_DIAGNOSTIC_QUERY = json.dumps(
-    ["SEC", str(len(_DIAGNOSTIC_REGISTERS))]
-    + [f"{register}000000000000" for register in _DIAGNOSTIC_REGISTERS],
-    separators=(",", ":"),
-).encode("ascii")
+_DIAGNOSTIC_QUERY = read_query(*_DIAGNOSTIC_REGISTERS)
 _SCHEDULE_QUERY = b'["CCG","0"]'
 _READING = re.compile(r"([BJ])([0-9]{5})(-?[0-9]{1,12})", re.ASCII)
 _PRODUCT_CODE = re.compile(r"D10000([A-Za-z][A-Za-z0-9_-]{4,19})", re.ASCII)
