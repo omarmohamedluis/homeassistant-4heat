@@ -1,7 +1,7 @@
 
 set_value:
   name: Set value
-  description: Sets a writable 4Heat setting, such as combustion power or the room fan level.
+  description: Sets a writable sensor on the generic 4Heat profile. Use the dedicated controls on the four-button RedPod profile.
   fields:
     entity_id:
       description: Sensor entity for the setting to change.

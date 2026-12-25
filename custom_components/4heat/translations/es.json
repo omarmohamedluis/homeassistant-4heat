@@ -5,20 +5,20 @@
         "name": "Temperatura de demanda"
       },
       "set_pellet_recipe": {
-        "name": "Ajustar pellets (PELL)"
+        "name": "Receta de pellets (PELL)"
       },
       "set_air_recipe": {
-        "name": "Ajustar aire de combustión (UEnt)"
+        "name": "Receta de aire (UEnt)"
       }
     },
     "binary_sensor": {
       "hopper_alarm": {
-        "name": "Alarma del termostato de la cuba (Er01)"
+        "name": "Protección térmica de la cuba (Er01)"
       }
     },
     "select": {
       "combustion_setting": {
-        "name": "Ajustar potencia de combustión",
+        "name": "Potencia de combustión",
         "state": {
           "1": "P1",
           "2": "P2",
@@ -29,7 +29,7 @@
         }
       },
       "room_fan": {
-        "name": "Ajustar ventilador ambiente (AIR)",
+        "name": "Ventilador ambiente (AIR)",
         "state": {
           "1": "1",
           "2": "2",
@@ -41,8 +41,8 @@
       }
     },
     "sensor": {
-      "combustion_phase": {
-        "name": "Fase de combustión",
+      "operating_state": {
+        "name": "Estado",
         "state": {
           "off": "Apagada",
           "check_up": "Comprobación",
@@ -54,35 +54,65 @@
           "blocked": "Bloqueada",
           "recover_ignition": "Recuperación del encendido",
           "standby": "En espera",
-          "p1": "P1",
-          "p2": "P2",
-          "p3": "P3",
-          "p4": "P4",
-          "p5": "P5"
+          "run": "En funcionamiento",
+          "run_m": "En funcionamiento (M)",
+          "other": "Estado desconocido"
         }
       },
-      "heating_fan_output": {
-        "name": "Salida del ventilador ambiente",
+      "error": {
+        "name": "Error",
         "state": {
-          "off": "Apagado",
-          "level_1": "Nivel estimado 1",
-          "level_2": "Nivel estimado 2",
-          "level_3": "Nivel estimado 3",
-          "level_4": "Nivel estimado 4",
-          "level_5": "Nivel estimado 5"
+          "none": "Ninguno",
+          "er01": "Er01 · Termostato de seguridad de la cuba",
+          "er02": "Er02 · Presostato de humos",
+          "er03": "Er03 · Llama apagada",
+          "er05": "Er05 · Temperatura de humos excesiva",
+          "er07": "Er07 · Sin señal de velocidad del extractor",
+          "er08": "Er08 · Fallo de regulación del extractor",
+          "er12": "Er12 · Fallo de encendido",
+          "er15": "Er15 · Corte de alimentación",
+          "er16": "Er16 · Fallo de comunicación con la pantalla",
+          "er39": "Er39 · Fallo del sensor de presión diferencial",
+          "er44": "Er44 · Puerta abierta",
+          "other": "Error desconocido"
         }
+      },
+      "room_temperature": {
+        "name": "Temperatura ambiente"
+      },
+      "exhaust_temperature": {
+        "name": "Temperatura de humos"
+      },
+      "combustion_power": {
+        "name": "Potencia actual"
       },
       "room_fan_level": {
-        "name": "Nivel estimado del ventilador ambiente"
+        "name": "Ventilador ambiente estimado"
       },
       "extractor_speed": {
-        "name": "Lectura del extractor de humos"
+        "name": "Extractor de humos"
       },
-      "pellet_recipe": {
-        "name": "Receta de pellets (PELL)"
+      "service_remaining": {
+        "name": "Horas hasta mantenimiento"
       },
-      "air_recipe": {
-        "name": "Receta de aire de combustión (UEnt)"
+      "service_counter": {
+        "name": "Contador de mantenimiento"
+      },
+      "airflow": {
+        "name": "Flujo de aire"
+      },
+      "ducted_fan": {
+        "name": "Ventilador canalizado"
+      }
+    },
+    "switch": {
+      "power": {
+        "name": "Encendido"
+      }
+    },
+    "button": {
+      "reset_error": {
+        "name": "Restablecer error"
       }
     }
   },
@@ -108,10 +138,9 @@
     "step": {
       "init": {
         "title": "Panel de cuatro botones",
-        "description": "Activa este perfil solo en una RedPod P0147 de cuatro botones. Las recetas afectan a la combustión. Comprueba los valores en pantalla antes de permitir cambios. Si ha saltado una protección, pide antes una revisión técnica.",
+        "description": "Este perfil añade los controles de potencia, AIR, PELL y UEnt de la RedPod P0147 de cuatro botones. PELL y UEnt afectan a la combustión. Comprueba los valores en la pantalla de la estufa.",
         "data": {
-          "redpod_four_button": "RedPod P0147 de cuatro botones",
-          "edit_recipes": "Permitir editar recetas con la estufa apagada y sin alarmas"
+          "redpod_four_button": "RedPod P0147 de cuatro botones"
         }
       }
     }

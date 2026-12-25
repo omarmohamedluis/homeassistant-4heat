@@ -27,7 +27,6 @@ ON_CMD_OLD = b'["SEC","1","0"]' # ON
 MODES = [[ON_CMD, OFF_CMD, UNBLOCK_CMD], [ON_CMD_OLD, OFF_CMD_OLD, None]]
 CONF_MODE = 'mode'
 CONF_REDPOD = "redpod_four_button"
-CONF_EDIT_RECIPES = "edit_recipes"
 CMD_MODE_OPTIONS = ['Full set (default)', 'Limited set']
 
 RESULT_VALS = 'SEC'

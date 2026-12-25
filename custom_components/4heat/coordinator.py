@@ -11,7 +11,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    CONF_EDIT_RECIPES,
     CONF_MODE,
     CONF_REDPOD,
     DATA_QUERY,
@@ -22,15 +21,16 @@ from .const import (
     HEATING_FAN_OUTPUT_QUERY,
     HEATING_FAN_OUTPUT_TYPE,
     LEVEL_SETTINGS,
-    MODE_TYPE,
     MODES,
     RECIPES,
     RESULT_ERROR,
     ROOM_FAN_SETTING_TYPE,
+    ROOM_TARGET_READ_TYPE,
+    ROOM_TARGET_WRITE_TYPE,
     UNIDENTIFIED_REDPOD_REGISTERS,
 )
 from .protocol import FourHeatProtocolError, exchange, read_query, write_value
-from .redpod import can_change_setting, encode_recipe
+from .redpod import encode_recipe, setting_value
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +62,6 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching 4heat data."""
 
     redpod = False
-    edit_recipes = False
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry):
         """Initialize global 4heat data updater."""
@@ -70,9 +69,7 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
         self._host = config[CONF_HOST]
         self._io_lock = threading.Lock()
         self.redpod = options.get(CONF_REDPOD, False)
-        self.edit_recipes = self.redpod and options.get(CONF_EDIT_RECIPES, False)
         self._mode = False
-        self.swiches = [MODE_TYPE]
         self.stove_id = entry.entry_id
 
         if CONF_MODE in config:
@@ -82,7 +79,6 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
             self._on_cmd = MODES[0][0]
             self._off_cmd = MODES[0][1]
             self._unblock_cmd = MODES[0][2]
-            self.swiches.append(ERROR_TYPE)
         else:
             self._on_cmd = MODES[1][0]
             self._off_cmd = MODES[1][1]
@@ -115,11 +111,8 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
             if not current:
                 raise FourHeatProtocolError("No valid readings returned by 4Heat")
 
-            if self.redpod or (
-                ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current
-            ):
-                query = _REDPOD_QUERY if self.redpod else HEATING_FAN_OUTPUT_QUERY
-                expected = _REDPOD_READS if self.redpod else {HEATING_FAN_OUTPUT_TYPE: "J"}
+            def supplement(query, expected):
+                """Merge only requested registers returned by the module."""
                 try:
                     with self._io_lock:
                         reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
@@ -131,9 +124,22 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
                             if expected.get(key) == reading[1]:
                                 current.setdefault(key, reading)
 
-            # Never enable panel controls with a previous mode, error or setting.
             if self.redpod:
+                supplement(_REDPOD_QUERY, _REDPOD_READS)
+                # The short error response omits the selectors and thermostat.
+                # Ask for missing settings directly, never reuse stale values.
+                missing = {key: "B" for key in LEVEL_SETTINGS if key not in current}
+                if ROOM_TARGET_READ_TYPE not in current and ROOM_TARGET_WRITE_TYPE not in current:
+                    missing[ROOM_TARGET_READ_TYPE] = "J"
+                if missing:
+                    query = read_query(*(
+                        f"A{key}" if marker == "B" else f"I{key}"
+                        for key, marker in missing.items()
+                    ))
+                    supplement(query, missing)
                 return current
+            if ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current:
+                supplement(HEATING_FAN_OUTPUT_QUERY, {HEATING_FAN_OUTPUT_TYPE: "J"})
             readings = dict(self.data or {})
             # A previous output reading cannot represent the current fan output.
             readings.pop(HEATING_FAN_OUTPUT_TYPE, None)
@@ -156,8 +162,14 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_turn_off(self) -> bool:
         return await self._async_send_command(self._off_cmd)
 
-    async def async_unblock(self) -> bool:
-        return await self._async_send_command(self._unblock_cmd)
+    @property
+    def supports_reset(self) -> bool:
+        return self._unblock_cmd is not None
+
+    async def async_unblock(self, expected_error=None) -> bool:
+        if self.redpod and expected_error is None:
+            raise HomeAssistantError("An active error is required for reset")
+        return await self._async_send_command(self._unblock_cmd, expected_error)
 
     async def async_read_diagnostic_frame(self, query: bytes) -> list[str]:
         """Read one diagnostic frame without overlapping other stove requests."""
@@ -168,13 +180,24 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
 
         return await self.hass.async_add_executor_job(read_frame)
 
-    async def _async_send_command(self, command) -> bool:
+    async def _async_send_command(self, command, expected_error=None) -> bool:
         """Run socket I/O outside the event loop and serialize module access."""
         if command is None:
             raise HomeAssistantError("This command is unavailable in limited mode")
 
         def send_command():
             with self._io_lock:
+                if expected_error is not None:
+                    reply = exchange(
+                        self._host, read_query(f"I{ERROR_TYPE}"), timeout=4, connect_delay=0.5
+                    )
+                    if (
+                        expected_error <= 0
+                        or reply[:2] != ["SEC", "1"]
+                        or len(reply) != 3
+                        or _parse_readings(reply).get(ERROR_TYPE) != [expected_error, "J"]
+                    ):
+                        raise FourHeatProtocolError("The active error could not be confirmed")
                 response = exchange(self._host, command)
             if not response or response[0] == RESULT_ERROR:
                 raise FourHeatProtocolError("4Heat rejected the command")
@@ -187,9 +210,9 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
 
 
     async def async_set_recipe(self, register, value):
-        """Only signed menu steps from the opt-in recipe controls are accepted."""
-        if not self.edit_recipes or register not in RECIPES:
-            raise HomeAssistantError("Recipe editing is disabled")
+        """Only accept signed menu steps on the four-button profile."""
+        if not self.redpod or register not in RECIPES:
+            raise HomeAssistantError("Unknown recipe for this stove profile")
         try:
             raw = encode_recipe(value)
         except ValueError as err:
@@ -212,21 +235,19 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
         def set_value():
             with self._io_lock:
                 if check_panel:
-                    # The last HA poll can be a minute old. Recheck under the same
-                    # lock as the write, without retrying a rejected command.
-                    query = read_query(f"I{MODE_TYPE}", f"I{ERROR_TYPE}", f"A{id}")
+                    # Check the register itself. The board decides whether to
+                    # accept the change in its current operating state.
+                    query = read_query(f"A{id}")
                     reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
                     if (
-                        reply[:2] != ["SEC", "3"]
-                        or len(reply) != 5
-                        or not can_change_setting(_parse_readings(reply), id)
+                        reply[:2] != ["SEC", "1"]
+                        or len(reply) != 3
+                        or setting_value(_parse_readings(reply), id) is None
                     ):
-                        raise FourHeatProtocolError("The stove is not ready for this change")
+                        raise FourHeatProtocolError("No valid writable setting returned by 4Heat")
                 write_value(self._host, id, value, connect_delay=0.5 if check_panel else 0)
                 if check_panel:
-                    reply = exchange(
-                        self._host, read_query(f"A{id}"), timeout=4, connect_delay=0.5
-                    )
+                    reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
                     if (
                         reply[:2] != ["SEC", "1"]
                         or len(reply) != 3

@@ -5,7 +5,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DATA_COORDINATOR, DOMAIN, LEVEL_OPTIONS, LEVEL_SETTINGS, POWER_TYPE
 from .entity import FourHeatEntity
-from .redpod import can_change_setting
+from .redpod import setting_value
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -33,14 +33,15 @@ class FourHeatLevel(FourHeatEntity, SelectEntity):
 
     @property
     def current_option(self):
-        reading = (self.coordinator.data or {}).get(self.register)
-        if not reading or reading[0] not in range(1, 7):
-            return None
-        return LEVEL_OPTIONS[reading[0] - 1]
+        return setting_value(self.coordinator.data or {}, self.register)
+
+    @property
+    def extra_state_attributes(self):
+        return self.reading_attributes(self.register, "decoded")
 
     @property
     def available(self):
-        return super().available and can_change_setting(self.coordinator.data or {}, self.register)
+        return super().available and self.current_option is not None
 
     async def async_select_option(self, option):
         if not self.available or option not in LEVEL_OPTIONS:

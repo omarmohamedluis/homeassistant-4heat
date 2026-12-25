@@ -22,6 +22,7 @@ number = importlib.import_module("custom_components.4heat.number")
 protocol = importlib.import_module("custom_components.4heat.protocol")
 sensor = importlib.import_module("custom_components.4heat.sensor")
 switch = importlib.import_module("custom_components.4heat.switch")
+button = importlib.import_module("custom_components.4heat.button")
 binary_sensor = importlib.import_module("custom_components.4heat.binary_sensor")
 config_flow = importlib.import_module("custom_components.4heat.config_flow")
 select = importlib.import_module("custom_components.4heat.select")
@@ -37,7 +38,8 @@ def entity_coordinator(data):
         model="Basic",
         stove_id="entry-1",
         redpod=False,
-        edit_recipes=False,
+        supports_reset=True,
+        async_unblock=AsyncMock(),
         async_set_recipe=AsyncMock(),
         async_set_value=AsyncMock(),
         async_request_refresh=AsyncMock(),
@@ -194,7 +196,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await module.async_setup_entry(self.hass, self.entry, added.extend)
         return {entity.translation_key: entity for entity in added if entity.translation_key}
 
-    async def test_options_default_off_and_reset_edit_permission(self):
+    async def test_options_only_offer_the_stove_profile(self):
         flow = config_flow.FourHeatConfigFlow.async_get_options_flow(self.entry)
         flow.handler = self.entry.entry_id
         flow.hass = SimpleNamespace(
@@ -202,20 +204,17 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         )
         form = await flow.async_step_init()
         defaults = form["data_schema"]({})
-        self.assertEqual(defaults, {"redpod_four_button": False, "edit_recipes": False})
-        result = await flow.async_step_init({**defaults, "edit_recipes": True})
-        self.assertEqual(result["data"], defaults)
-        enabled = dict.fromkeys(defaults, True)
+        self.assertEqual(defaults, {"redpod_four_button": False})
+        enabled = {"redpod_four_button": True}
         result = await flow.async_step_init(enabled)
         self.assertEqual(result["data"], enabled)
 
     async def test_panel_is_opt_in_and_has_translations(self):
-        modules = (select, number, binary_sensor, sensor)
+        modules = (select, number, binary_sensor, sensor, button)
         for module in modules:
             self.assertFalse(await self.entities(module))
         self.coordinator.redpod = True
-        self.assertFalse(await self.entities(number))
-        self.coordinator.edit_recipes = True
+        modules = (*modules, switch)
         base = Path(const.__file__).parent
         for lang in ("strings.json", "translations/en.json", "translations/es.json"):
             translations = json.loads((base / lang).read_text(encoding="utf-8"))["entity"]
@@ -228,57 +227,61 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                     if "state" in translation:
                         self.assertEqual(set(entity.options), set(translation["state"]))
 
-    async def test_phase_uses_state_and_keeps_raw_value(self):
+    async def test_power_plots_only_known_levels_and_keeps_raw_codes(self):
         self.coordinator.redpod = True
-        phase = (await self.entities(sensor))["combustion_phase"]
-        power = sensor.FourHeatDevice(self.coordinator, "30011", "Pellets")
+        power = (await self.entities(sensor))["combustion_power"]
         for mode, value, expected in (
-            (0, 110, "off"), (9, 110, "blocked"), (11, 110, "standby"),
-            (7, 7, "extinguishing"), (1, 120, "check_up"), (2, -1, "ignition"),
-            (3, 0, "stabilization"), (5, 2, "p2"), (6, 9, "modulation"),
-            (5, 110, None), (99, 2, None),
+            (0, 110, 0), (9, 110, None), (11, 110, None),
+            (7, 7, None), (1, 120, None), (2, -1, None), (3, 0, None),
+            (6, 9, None), (5, 110, None), (5, 0, None), (13, 6, None),
+            (99, 2, None), (30, 2, None),
+            *((mode, level, level) for mode in (5, 13) for level in range(1, 6)),
         ):
-            self.data["30001"][0] = mode
-            self.data["30011"][0] = value
-            self.assertEqual(phase.native_value, expected)
-            self.assertEqual(power.native_value, expected)
-            self.assertEqual(power.extra_state_attributes["num_val"], value)
-            self.assertEqual(power.unique_id, "Pellets_30011")
+            with self.subTest(mode=mode, raw=value):
+                self.data["30001"][0] = mode
+                self.data["30011"][0] = value
+                self.assertEqual(power.native_value, expected)
+                self.assertEqual(power.extra_state_attributes["num_val"], value)
+                self.assertEqual(power.extra_state_attributes["data_source"], "calculated")
+                self.assertEqual(power.extra_state_attributes["mode_code"], mode)
+        self.data["30001"] = [5, "B"]
+        self.assertIsNone(power.native_value)
+        self.data.pop("30001")
+        self.assertIsNone(power.native_value)
+        self.data.pop("30011")
+        self.assertFalse(power.available)
 
     def test_generic_sensors_keep_the_board_values(self):
         for key in ("20575", "30011", "30009"):
             entity = sensor.FourHeatDevice(self.coordinator, key, "Pellets")
             self.assertEqual(entity.native_value, self.data[key][0])
             self.assertIsNone(entity.device_class)
+            self.assertIsNone(entity.state_class)
 
-    def test_room_fan_auto_keeps_raw_code_and_manual_levels(self):
+    async def test_setting_readbacks_are_on_the_selectors(self):
         self.coordinator.redpod = True
-        setting = sensor.FourHeatDevice(self.coordinator, "20575", "Pellets")
-        self.assertEqual(setting.unique_id, "Pellets_20575")
+        setting = (await self.entities(select))["room_fan"]
         for value in (1, 2, 3, 4, 5, 6, 5):
             self.data["20575"][0] = value
-            self.assertEqual(setting.native_value, "Auto" if value == 6 else value)
+            self.assertEqual(setting.current_option, "auto" if value == 6 else str(value))
             self.assertEqual(setting.extra_state_attributes["num_val"], value)
             self.assertEqual(setting.extra_state_attributes["marker"], "B")
+            self.assertEqual(setting.extra_state_attributes["data_source"], "decoded")
 
     async def test_fan_estimate_does_not_invent_new_plateaus(self):
         self.coordinator.redpod = True
         fan = (await self.entities(sensor))["room_fan_level"]
-        output_sensor = sensor.FourHeatDevice(self.coordinator, "30009", "Pellets")
-        self.assertEqual(output_sensor.unique_id, "Pellets_30009")
         for level, output in enumerate((0, 112, 132, 153, 171, 190)):
             self.data["30009"][0] = output
             self.assertEqual(fan.native_value, level)
             self.assertEqual(fan.extra_state_attributes["num_val"], output)
-            self.assertEqual(output_sensor.native_value, f"level_{level}" if level else "off")
-            self.assertEqual(output_sensor.extra_state_attributes["num_val"], output)
+            self.assertEqual(fan.extra_state_attributes["data_source"], "estimated")
         self.data["30009"][0] = 110
         self.assertIsNone(fan.native_value)
-        self.assertFalse(fan.available)
-        self.assertIsNone(output_sensor.native_value)
-        self.assertEqual(output_sensor.extra_state_attributes["num_val"], 110)
+        self.assertTrue(fan.available)
+        self.assertEqual(fan.extra_state_attributes["num_val"], 110)
         self.data.pop("30009")
-        self.assertFalse(output_sensor.available)
+        self.assertFalse(fan.available)
 
     async def test_hopper_alarm_uses_error_not_combustion_power(self):
         self.coordinator.redpod = True
@@ -286,7 +289,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(alarm.is_on)
         self.data["30002"][0] = 1
         self.assertTrue(alarm.is_on)
-        error = sensor.FourHeatDevice(self.coordinator, "30002", "Pellets")
+        error = (await self.entities(sensor))["error"]
+        self.assertEqual(error.native_value, "er01")
         self.assertEqual(error.extra_state_attributes["display_code"], "Er01")
         self.data.pop("30002")
         self.assertFalse(alarm.available)
@@ -310,25 +314,59 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 await air.async_select_option("1")
         self.assertEqual(self.coordinator.async_set_value.await_count, 2)
 
-    async def test_signed_recipes_and_edit_interlocks(self):
-        self.coordinator.redpod = self.coordinator.edit_recipes = True
-        values = await self.entities(sensor)
-        self.assertEqual(values["pellet_recipe"].native_value, -6)
-        self.assertEqual(values["air_recipe"].native_value, 3)
-        self.assertEqual(values["pellet_recipe"].extra_state_attributes["num_val"], 65530)
+    async def test_controls_use_the_register_in_every_phase_and_during_alarms(self):
+        self.coordinator.redpod = True
+        sensors = await self.entities(sensor)
+        self.assertNotIn("pellet_recipe", sensors)
+        self.assertNotIn("air_recipe", sensors)
         recipes = await self.entities(number)
-        control = recipes["set_pellet_recipe"]
-        self.assertEqual(control.native_value, -6)
-        await control.async_set_native_value(-4)
+        levels = await self.entities(select)
+        pell = recipes["set_pellet_recipe"]
+        air = recipes["set_air_recipe"]
+        self.assertEqual(pell.native_value, -6)
+        self.assertEqual(air.native_value, 3)
+        self.assertEqual(pell.extra_state_attributes["num_val"], 65530)
+        for mode in [*redpod.OPERATING_STATES, 99]:
+            for error in (0, 1, 44):
+                with self.subTest(mode=mode, error=error):
+                    self.data["30001"] = [mode, "J"]
+                    self.data["30002"] = [error, "J"]
+                    for control in (*recipes.values(), *levels.values()):
+                        self.assertTrue(control.available)
+        self.data.pop("30001")
+        self.data.pop("30002")
+        await pell.async_set_native_value(-4)
         self.coordinator.async_set_recipe.assert_awaited_once_with("20189", -4)
+        await levels["room_fan"].async_select_option("auto")
+        self.coordinator.async_set_value.assert_awaited_once_with("20575", 6)
+        self.coordinator.async_unblock.assert_not_awaited()
+        self.assertEqual(self.coordinator.async_request_refresh.await_count, 2)
+
+    async def test_missing_or_unrecognized_recipe_stays_unavailable(self):
+        self.coordinator.redpod = True
+        control = (await self.entities(number))["set_pellet_recipe"]
+        self.data["20189"] = [0, "B"]
+        self.assertTrue(control.available)
+        for reading in ([65530, "J"], [35, "B"], None):
+            self.data["20189"] = reading
+            self.assertFalse(control.available)
+            with self.assertRaises(HomeAssistantError):
+                await control.async_set_native_value(0)
+        self.coordinator.async_set_recipe.assert_not_awaited()
+
+    async def test_single_press_requests_only_the_displayed_alarm(self):
+        self.coordinator.redpod = True
+        reset = (await self.entities(button))["reset_error"]
+        self.assertFalse(reset.available)
+        with self.assertRaises(HomeAssistantError):
+            await reset.async_press()
+        self.coordinator.async_unblock.assert_not_awaited()
+        self.data["30002"] = [44, "J"]
+        await reset.async_press()
+        self.coordinator.async_unblock.assert_awaited_once_with(expected_error=44)
         self.coordinator.async_request_refresh.assert_awaited_once()
-        for key, reading in (("30001", [5, "J"]), ("30002", [1, "J"]),
-                             ("20189", [65530, "J"]), ("20189", [35, "B"])):
-            with patch.dict(self.data, {key: reading}):
-                self.assertFalse(control.available)
-                with self.assertRaises(HomeAssistantError):
-                    await control.async_set_native_value(0)
-        self.coordinator.async_set_recipe.assert_awaited_once()
+        self.coordinator.supports_reset = False
+        self.assertFalse(await self.entities(button))
 
     def test_steps_are_signed_16_bit_and_only_within_the_menu_range(self):
         for value in range(-7, 8):
@@ -381,7 +419,10 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
             try:
                 command = await reader.readuntil(b"]")
                 self.commands.append(command)
-                for chunk in self.replies_by_query.get(command, self.reply):
+                chunks = self.replies_by_query.get(command, self.reply)
+                if callable(chunks):
+                    chunks = chunks()
+                for chunk in chunks:
                     writer.write(chunk)
                     await writer.drain()
                     await asyncio.sleep(0)
@@ -417,7 +458,10 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.redpod = True
         query = protocol.read_query("I30009", "I30025", "A20189", "A20185")
         self.replies_by_query = {
-            const.DATA_QUERY: [b'["SEL","3","J30001000000000000","J30002000000000000","B20575000000000006"]'],
+            const.DATA_QUERY: [
+                b'["SEL","5","J30001000000000000","J30002000000000000",',
+                b'"B20575000000000006","B20364000000000006","J30138000000000025"]'
+            ],
             query: [b'["SEC","4","J30009000000000132","J30025000000001910",',
                     b'"B20189000000065530","B20185000000000003"]'],
         }
@@ -429,26 +473,73 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator.data["30025"], [1910, "J"])
         self.replies_by_query[query] = [b'["SEC","2","J20189000000000002","J30001000000000005"]']
         self.replies_by_query[const.DATA_QUERY] = [b'["SEL","1","J30001000000000000"]']
+        self.reply = [b'["ERR","0"]']
         self.assertEqual(await self.coordinator._async_update_data(), {"30001": [0, "J"]})
 
-    async def test_recipe_write_uses_fresh_status_and_signed_value_then_verifies(self):
-        self.coordinator.redpod = self.coordinator.edit_recipes = True
-        check = protocol.read_query("I30001", "I30002", "A20189")
-        write = b'["SEC","1","B20189000000065530"]'
-        verify = protocol.read_query("A20189")
+    async def test_short_error_reply_uses_fresh_controls_and_preserves_alarm(self):
+        self.coordinator.redpod = True
+        self.coordinator.data = {"20575": [6, "B"], "30138": [28, "J"]}
+        missing = protocol.read_query("A20364", "A20575", "I30138")
         self.replies_by_query = {
-            check: [b'["SEC","3","J30001000000000000","J30002000000000000","B20189000000000000"]'],
+            const.DATA_QUERY: [b'["ERR","0"]'],
+            const.ERROR_QUERY: [b'["SEC","2","J30001000000000009","J30002000000000001"]'],
+            coordinator_module._REDPOD_QUERY: [b'["SEC","2","B20189000000065530","B20185000000000004"]'],
+            missing: [
+                b'["SEC","4","B20364000000000006","B20575000000000005",',
+                b'"J30138000000000024","J30002000000000000"]'
+            ],
+        }
+        data = await self.coordinator._async_update_data()
+        self.assertEqual(self.commands, [
+            const.DATA_QUERY, const.ERROR_QUERY, coordinator_module._REDPOD_QUERY, missing,
+        ])
+        self.assertEqual(data["30002"], [1, "J"])
+        self.assertEqual(data["20575"], [5, "B"])
+        self.assertEqual(data["20364"], [6, "B"])
+        self.assertEqual(data["30138"], [24, "J"])
+        self.assertEqual(data["20189"], [65530, "B"])
+        self.assertEqual(data["20185"], [4, "B"])
+
+    async def test_reset_rechecks_current_fault_and_never_retries(self):
+        self.coordinator.redpod = True
+        self.coordinator._unblock_cmd = const.UNBLOCK_CMD
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_unblock()
+        self.assertEqual(self.commands, [])
+        query = protocol.read_query("I30002")
+        for code in (0, 1, 44):
+            self.commands.clear()
+            self.replies_by_query = {
+                query: [json.dumps(["SEC", "1", f"J30002{code:012d}"]).encode()],
+                const.UNBLOCK_CMD: [b'["SEC","1","A30255000000000001"]'],
+            }
+            if code == 44:
+                await self.coordinator.async_unblock(expected_error=44)
+                self.assertEqual(self.commands, [query, const.UNBLOCK_CMD])
+            else:
+                with self.assertRaises(HomeAssistantError):
+                    await self.coordinator.async_unblock(expected_error=44)
+                self.assertEqual(self.commands, [query])
+
+    async def test_recipe_write_uses_the_register_and_verifies_the_signed_result(self):
+        self.coordinator.redpod = True
+        self.coordinator.data = {"30001": [9, "J"], "30002": [44, "J"]}
+        query = protocol.read_query("A20189")
+        write = b'["SEC","1","B20189000000065530"]'
+        self.replies_by_query = {
+            query: Mock(side_effect=[
+                [b'["SEC","1","B20189000000000000"]'],
+                [b'["SEC","1","B20189000000065530"]'],
+            ]),
             write: [b'["SEC","1","A20189000000065530"]'],
-            verify: [b'["SEC","1","B20189000000065530"]'],
         }
         await self.coordinator.async_set_recipe("20189", -6)
-        self.assertEqual(self.commands, [check, write, verify])
+        self.assertEqual(self.commands, [query, write, query])
 
-    async def test_disabled_raw_or_invalid_recipe_edit_never_connects(self):
-        self.coordinator.redpod = True
+    async def test_wrong_profile_raw_or_invalid_recipe_edit_never_connects(self):
         with self.assertRaises(HomeAssistantError):
             await self.coordinator.async_set_recipe("20185", 1)
-        self.coordinator.edit_recipes = True
+        self.coordinator.redpod = True
         for register, value in (("20185", 8), ("20189", -8), ("20908", 2), ("20189", 65535)):
             with self.assertRaises(HomeAssistantError):
                 await self.coordinator.async_set_recipe(register, value)
@@ -462,36 +553,50 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.serial_number = "1"
         self.coordinator.model = "Basic"
         for key in ("20369", "20570", "30139", "30046", "30142", "30143"):
-            entity = sensor.FourHeatDevice(self.coordinator, key, "Pellets")
+            self.coordinator.stove_id = "one"
+            self.coordinator.data[key] = [5, "B"]
+            entity = sensor.FourHeatPanelSensor(self.coordinator, "Pellets", key)
             self.assertEqual(entity.entity_category, "diagnostic")
-            self.assertEqual(entity.unique_id, f"Pellets_{key}")
+            self.assertFalse(entity.entity_registry_visible_default)
+            self.assertEqual(entity.native_value, 5)
+            self.assertEqual(entity.extra_state_attributes["data_source"], "unknown")
             with self.assertRaises(HomeAssistantError):
                 await self.coordinator.async_set_value(key, 1)
         self.assertEqual(self.commands, [])
 
-    async def test_recipe_rechecks_alarm_off_and_supported_encoding_under_lock(self):
-        self.coordinator.redpod = self.coordinator.edit_recipes = True
-        self.coordinator.data = {"30001": [0, "J"], "30002": [0, "J"], "20185": [3, "B"]}
-        for mode, error, raw in ((5, 0, 3), (0, 1, 3), (0, 0, 35)):
-            self.reply = [json.dumps(["SEC", "3", f"J30001{mode:012d}",
-                                     f"J30002{error:012d}", f"B20185{raw:012d}"]).encode()]
+    async def test_recipe_rechecks_writable_register_and_encoding(self):
+        self.coordinator.redpod = True
+        self.coordinator.data = {"20185": [3, "B"]}
+        for item in ("B20185000000000035", "J20185000000000003", "B20189000000000003"):
+            self.reply = [json.dumps(["SEC", "1", item]).encode()]
             with self.assertRaises(HomeAssistantError):
                 await self.coordinator.async_set_recipe("20185", 2)
-        self.assertEqual(self.commands, [protocol.read_query("I30001", "I30002", "A20185")] * 3)
+        self.assertEqual(self.commands, [protocol.read_query("A20185")] * 3)
+
+    async def test_stove_rejection_does_not_retry_or_reset_the_alarm(self):
+        self.coordinator.redpod = True
+        self.coordinator.data = {"30001": [5, "J"], "30002": [1, "J"]}
+        query = protocol.read_query("A20364")
+        write = b'["SEC","1","B20364000000000002"]'
+        self.replies_by_query = {
+            query: [b'["SEC","1","B20364000000000006"]'],
+            write: [b'["ERR","0"]'],
+        }
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_set_value("20364", 2)
+        self.assertEqual(self.commands, [query, write])
 
     async def test_unconfirmed_panel_write_is_not_repeated(self):
         self.coordinator.redpod = True
-        check = protocol.read_query("I30001", "I30002", "A20575")
+        query = protocol.read_query("A20575")
         write = b'["SEC","1","B20575000000000006"]'
-        verify = protocol.read_query("A20575")
         self.replies_by_query = {
-            check: [b'["SEC","3","J30001000000000005","J30002000000000000","B20575000000000001"]'],
+            query: [b'["SEC","1","B20575000000000001"]'],
             write: [b'["SEC","1","A20575000000000006"]'],
-            verify: [b'["SEC","1","B20575000000000001"]'],
         }
         with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
             await self.coordinator.async_set_value("20575", 6)
-        self.assertEqual(self.commands, [check, write, verify])
+        self.assertEqual(self.commands, [query, write, query])
 
     async def test_missing_wrong_or_unaccepted_acknowledgements_raise(self):
         for reply in (["ERR", "0"], ["SEC", "1", "A30138000000000022"],

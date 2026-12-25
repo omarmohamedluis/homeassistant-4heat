@@ -4,6 +4,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 
 from .const import DATA_COORDINATOR, DOMAIN, ERROR_TYPE
 from .entity import FourHeatEntity
@@ -20,6 +21,7 @@ class FourHeatHopperAlarm(FourHeatEntity, BinarySensorEntity):
     """Report the current thermostat alarm, without estimating hopper temperature."""
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:thermometer-alert"
 
     @property
@@ -30,3 +32,7 @@ class FourHeatHopperAlarm(FourHeatEntity, BinarySensorEntity):
     @property
     def is_on(self):
         return (self.coordinator.data or {}).get(ERROR_TYPE) == [1, "J"]
+
+    @property
+    def extra_state_attributes(self):
+        return self.reading_attributes(ERROR_TYPE, "calculated")

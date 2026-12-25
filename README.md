@@ -50,20 +50,45 @@ After updating and restarting Home Assistant, open **Settings → Devices & serv
 → 4Heat → Configure** on the existing entry. Enable **RedPod P0147 with four
 buttons** and save. In Spanish, open **Ajustes → Dispositivos y servicios →
 4Heat → Configurar → RedPod P0147 de cuatro botones**. The entry reloads in
-place. Other stoves keep the generic profile by default. When you disable
-the profile or recipe editing, Home Assistant may retain the corresponding
-entities as unavailable. Enabling the option again reuses their IDs.
+place. Other stoves keep the generic profile by default.
 
-| Panel or reading | Home Assistant |
+**Upgrading to 0.7.0.** The four-button profile replaces the old sensor and
+switch layout on the same entry. It removes redundant registry entries,
+including the old error switch. Check entity IDs in your dashboard and
+automations after the update. Names depend on the Home Assistant language.
+The integration does not migrate history or rewrite automations.
+
+On a P0147 with the full command set and the registers listed below,
+the device shows **19 entities**.
+
+| Section | Count | Entities |
+| --- | ---: | --- |
+| Controls | 4 | Power switch, room target temperature, combustion power selector, room fan selector (AIR) |
+| Sensors | 7 | State, error, room temperature, exhaust temperature, current combustion power, estimated room fan level, exhaust fan reading |
+| Configuration | 3 | Pellet feed (PELL), combustion air (UEnt), error reset button |
+| Diagnostics | 5 | Hours until service, service counter, hopper thermal protection (Er01), airflow, ducted fan setting |
+
+The profile includes PELL and UEnt automatically. Updating removes the old
+recipe editing option. Limited command mode omits the reset button. Six
+unidentified registers remain available as hidden diagnostics. The profile
+does not create a climate entity.
+
+The selectors show the requested settings. The live power and fan sensors
+show what the board reports while operating. The **State** sensor also
+shows the reported settings in its
+`combustion_setting`, `room_fan`, `pellet_recipe` and `air_recipe` attributes.
+Missing or invalid readings leave the corresponding attributes empty.
+
+Most panel entities expose `reading_id`, `marker`, `num_val` and `data_source`.
+The latter describes how the displayed value was obtained.
+
+| Source | Meaning |
 | --- | --- |
-| Power (B2) | Select P1–P5 or Auto independently of the room fan. |
-| AIR (B2 + B4) | Select room fan level 1–5 or Auto. |
-| PELL (B3) | Read the pellet feed correction in whole steps from −7 to +7. |
-| UEnt (B4) | Read the combustion air correction in whole steps from −7 to +7. |
-| Combustion phase | Shows P1–P5 while running and the operating phase at other times. |
-| Estimated room fan level | Converts known output values into levels 0–5. |
-| Exhaust fan reading | Raw extractor feedback from `30025`. |
-| Pellet hopper safety thermostat (Er01) | Read-only problem sensor. Active while the board reports error 1. |
+| `direct` | Numeric reading from the module |
+| `decoded` | Code translated to a label or a signed recipe step |
+| `calculated` | Rule based on one or more readings |
+| `estimated` | Level inferred from observed fan output values |
+| `unknown` | Register with unconfirmed meaning |
 
 **Safety.** Er01 is the pellet hopper thermostat protection on this model.
 If it trips, leave the stove off and contact a service technician before
@@ -73,31 +98,60 @@ possible causes. See the [P0147 manual, Mod.845-G, section 16](https://welcome.r
 or printed page 63 of the Spanish edition. The reported fan output cannot
 confirm physical airflow. The integration never resets an alarm automatically.
 
-Recipes are **read-only by default**. The four-button menu is described on
-printed pages 55–57 of the Spanish Mod.845-G manual. Compare both readings
-with the display before enabling **Allow recipe changes when off and free of
-alarms** in Configure. The two optional number controls appear under
-**Configuration**. They require OFF, error 0 and a recognized writable reading.
-The level selectors are available in OFF, Run, Run M, Modulation and Standby
-with no active errors. Each change rechecks the panel, sends one command and
-verifies its acknowledgement and readback. If verification fails, check the
-display before trying again. Enabling the profile sends no setting changes.
+**Changing settings.** PELL and UEnt accept whole steps from −7 to +7 under
+**Configuration**. Power and AIR accept levels 1–5 or Auto. See the
+[four-button menu](https://welcome.red-pod.com/manuais/man-redpod-p0147-mod845-g-pt.pdf#page=58)
+or printed pages 55–57 of the Spanish Mod.845-G manual.
+
+These four controls are available whenever the module reports a recognized
+writable value, including during startup, shutdown and alarms. Check any
+automations that previously depended on controls becoming unavailable.
+The integration checks the requested register, sends one write and verifies
+the acknowledgement and readback. The board may reject a change. If the
+write fails or the result is uncertain, Home Assistant reports an error
+without retrying. Check the display before trying again. Acceptance confirms
+the setting only. Follow the manufacturer's guidance for the operating
+conditions. Enabling the profile sends no setting changes.
 
 Panel readings have been checked on a physical P0147. Writes were tested
-only against a simulated module. The profile uses one additional read batch
-per poll in place of the generic fan output query.
+only against a simulated module. The profile usually reads one additional
+batch per poll. If the main response omits power, AIR or the thermostat,
+it requests the missing settings in a separate read.
+
+### Native history charts
+
+The four-button profile uses Home Assistant's built-in history graphs.
+The [optional six-hour dashboard card](examples/panel_diagnostico.yaml)
+combines charts and state timelines. It uses existing entities and sends
+no commands. To add it, edit a dashboard, add a **Manual** card, paste
+the entire YAML and adjust the Spanish `salon_pellets_` entity IDs to
+match your installation. The integration leaves dashboards unchanged.
+
+| History | What to compare |
+| --- | --- |
+| State timelines | Operating phase, error, Er01 protection and power switch |
+| State timelines | Selected combustion power and room fan (AIR), including Auto |
+| Level chart | Current combustion power and estimated fan level on a 0–5 scale |
+| Room temperature chart | Room temperature and target temperature in °C |
+| Separate charts | Exhaust temperature, exhaust fan reading and airflow, each on its own scale |
+| Recipe chart | PELL and UEnt on a −7 to +7 scale |
+
+Both temperatures, current combustion power, estimated fan level, exhaust
+fan reading and airflow use the [measurement state class](https://contributors.home-assistant.io/core/entities/sensor/)
+for numeric graphs and long-term statistics when recorded. The target and
+recipes are already numeric controls. The integration leaves the units of
+the two uncalibrated readings blank. Older recorded states are unchanged.
 
 ### Room target temperature
 
 After installing or updating this integration, restart Home Assistant. A **Room
 target temperature** number entity (**Temperatura de demanda** in Spanish) appears on
-the stove device when the module reports register `30138` or `20493`. Existing
-sensor unique IDs are preserved, including those previously named `UN ...`.
-Names that you customized in Home Assistant take precedence over integration names.
+the stove device when the module reports register `30138` or `20493`. The RedPod
+profile uses this one control for both the current set point and changes.
 
 To change the set point, open **Settings → Devices & services → 4Heat → your
 stove → Controls**, edit **Room target temperature**, and confirm the value.
-This editable number is separate from the read-only temperature sensor. In Spanish,
+The room temperature sensor still shows the measured temperature. In Spanish,
 look for **Ajustes → Dispositivos y servicios → 4Heat → tu estufa → Controles →
 Temperatura de demanda**.
 
@@ -108,8 +162,8 @@ It requests fresh readings after an acknowledged write; an error is reported if
 the module rejects the command or cannot be reached. Changing the set point does
 not change the stove's power mode or send an on/off command.
 
-The thermometer shows measured room temperature, the thermostat shows set
-point readback and the thermostat with a gear edits the set point. On models
+The thermometer shows measured room temperature. The thermostat with a gear
+edits the set point. On models
 with a working external radio controller, the radio thermostat can take
 precedence over the internal panel. See Mod.845-G, Spanish edition, printed
 pages 51 and 57. A successful readback alone cannot establish which thermostat
@@ -117,8 +171,8 @@ controls modulation.
 
 ### Identified registers
 
-Only registers reported by the connected module create sensors. The raw code,
-value and access marker remain available in the sensor attributes.
+The following tables describe the protocol. A setting and its readback can
+share one Home Assistant control.
 
 #### RedPod P0147 and room thermostat registers
 
@@ -136,7 +190,7 @@ value and access marker remain available in the sensor attributes.
 | `30002` | Error | Current error code; 0 = no error. Decoded error descriptions are shown when known. |
 | `30005` | Exhaust temperature | Flue gas temperature, in °C. |
 | `30006` | Room temperature | Measured room temperature, in °C. |
-| `30011` | Combustion power | P1–P5 in Run. The four-button profile uses `30001` to identify other phases. |
+| `30011` | Combustion power | Levels 1–5 in Run or Run M. The four-button profile checks the phase in `30001`. |
 | `30138` | Room target temperature | Thermostat set point readback, in °C. Written through `20493`. |
 
 Read/write mapping, fan settings and `20119` were independently checked on a
@@ -178,7 +232,7 @@ different controller variants and have not all been validated on the P0147.
 | `30017` | Boiler water | Boiler water temperature, in °C. |
 | `30020` | Water pressure | Water pressure, in mbar. |
 | `30025` | Comb.FanRealSpeed | Actual combustion fan speed; units depend on the controller. |
-| `30026` | Airstream | Airflow; the integration currently assigns m³/h. |
+| `30026` | Airstream | Airflow. The generic profile uses m³/h. The RedPod profile leaves the unit unset. |
 | `30033` | Exhaust depression | Flue gas depression, in Pa. |
 | `30084` | Water pump | Water pump information; raw value. |
 | `40016` | Outputs | Controller outputs; raw value. |
@@ -186,7 +240,7 @@ different controller variants and have not all been validated on the P0147.
 
 #### Control commands
 
-These are dedicated commands, rather than ordinary sensor settings:
+The integration sends dedicated commands for these operations.
 
 | Code | Action |
 | --- | --- |
@@ -197,32 +251,24 @@ These are dedicated commands, rather than ordinary sensor settings:
 The normal command set sends these with marker `J` and value `1`. Limited/legacy
 mode uses the older on/off commands and does not expose error reset.
 
-On the P0147, combustion power `20364` has five manual levels: **1–5 = P1–P5**,
-**6 = Auto**. The Power Setting sensor now displays **Auto** for `6`; the raw
-number is still available in `num_val`. The existing `7 = Auto` label remains as
-a legacy alias. On the four-button profile the **Room fan setting** sensor
-also shows **Auto** for `6`, independently of combustion power.
-
 ### Fan and combustion settings
 
-On the P0147, **Power Setting** and **Room fan setting** show the selected
-settings. For both, values 1–5 select a manual level and 6 selects Auto.
-With the four-button profile enabled, the existing sensors show these values
-after the next refresh. Existing entity IDs and previously recorded history
-are preserved. The generic profile keeps the original numeric readings.
+On the four-button profile, the **Combustion power** and **Room fan (AIR)**
+selectors use `1`–`5` and `auto`. The selectors replace the old Power Setting
+and Room fan setting sensors. A reading of 6 means Auto for either control.
 
-| Existing sensor | Display | State in templates |
+| Sensor | Display | State in templates |
 | --- | --- | --- |
-| Room fan setting | 1–5 or Auto | `1`–`5` or `Auto` |
-| Combustion power | P1–P5 during operation, otherwise the current phase | `p1`–`p5`, `check_up`, `off`, `blocked`, `standby`, etc. |
-| Heating fan output | Off or estimated level 1–5 | `off` or `level_1`–`level_5` |
+| State | Translated operating state | `off`, `run`, `modulation`, `standby`, etc. |
+| Error | Translated fault with its code, or None | `none`, `er01`, `er44`, etc. |
+| Current combustion power | Numeric level in Run or Run M, calculated zero in OFF | `1`–`5`, `0` or `unknown` |
+| Estimated room fan level | Numeric level for charts and triggers | `0`–`5` |
 
-**Automation compatibility.** For comparisons with board codes such as
-`6`, `110` or `132`, use the sensor's `num_val` attribute. For example,
-`{{ state_attr('sensor.salon_pellets_heating_fan_output', 'num_val') }}`
-returns the original output. The AIR selector still accepts `1`–`5` and
-lowercase `auto`. The separate **Estimated room fan level** sensor remains
-numeric for charts and numeric triggers.
+For comparisons with raw board codes such as `6`, `110` or `132`, use the
+`num_val` attribute. For example, with Spanish entity IDs,
+`{{ state_attr('sensor.salon_pellets_ventilador_ambiente_estimado', 'num_val') }}`
+returns the original output. Adapt the IDs in the
+[example fan automation](examples/ventilador_salon.yaml) to your device.
 
 The integration reads `30009` directly when the normal snapshot omits it.
 Changing only AIR from Auto to 5 changed `20575` from 6 to 5 while `20364`
@@ -233,34 +279,37 @@ unconfirmed on this board. The estimated level uses the following observations.
 | --- | --- | --- | --- | --- | --- | --- |
 | Estimated room fan level | 0 | 1 | 2 | 3 | 4 | 5 |
 
-Unrecognized outputs show an unknown state on **Heating fan output** with
+Unrecognized outputs show an unknown state on **Estimated room fan level** with
 the raw value in `num_val`. Room fan level and combustion power can differ during
 transitions. On the observed stove, `30011` returned 120 during checks, 0
 during stabilization, 9 during modulation, 7 during shutdown or standby and
-110 in OFF, Block and some transitions. **110 is not a temperature or a power
-percentage.** The phase sensor uses `30001` to distinguish these states.
+110 in OFF, Block and some transitions. **Current combustion power** shows
+zero only when `30001` explicitly reports OFF. During startup, modulation,
+shutdown, standby or a block, the level is unknown. These gaps keep phase
+codes out of the power chart. Check **State** for the phase and `num_val`
+for the original board reading.
 
 `20364`, `20575`, and `20614` are reported with the writable marker `B`.
-Use the selectors on the four-button profile. The generic `4heat.set_value`
-action rejects recipe registers.
-To change a setting, open **Developer tools → Actions** and run
-`4heat.set_value` with the corresponding sensor in the **Entity ID** field and
-a supported **Value**. For example, select **Room fan setting** and enter `6`
-to select Auto on the P0147. Use the **Room target temperature** control for
-the set point. Writes were tested with a simulated module.
+Use the dedicated controls on the four-button profile. The generic
+`4heat.set_value` action still accepts writable raw sensors on the generic
+profile. It cannot change recipes.
 
-### Error switch
+### Error reset
 
-The **Error** switch shows **On** when the error code `30002` is nonzero and
-**Off** when it is zero. Turning it **Off** sends the stove's **reset/unblock**
-command (`30255`) and requests fresh readings. It is an acknowledgement attempt:
-the error remains active if its cause persists, such as an open door. Turning
-this switch **On** only refreshes its state; it does not generate an error.
-This reset is separate from resetting the maintenance hours counter.
+On the four-button profile, **Reset error** is available while the board
+reports an active error. After correcting the cause and following the
+manufacturer's guidance, **one press** requests a reset. The integration
+rereads the fault and sends `30255` only if the same error is still active.
+The next reading determines whether it cleared. Changing a setting never
+sends a reset or a start command.
+
+The generic profile retains its **Error** switch. Turning it off requests a
+reset and turning it on only refreshes its state. Neither action resets the
+maintenance counter.
 
 ### Registers still under investigation
 
-On the four-button profile these six raw sensors appear under Diagnostics.
+On the four-button profile these six raw sensors are hidden by default under Diagnostics.
 None changed when AIR was switched from Auto to 5. The profile prevents
 writes to all six, including those that carry the module's `B` marker.
 

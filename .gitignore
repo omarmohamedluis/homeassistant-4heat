@@ -7,3 +7,4 @@ todo
 # Local Home Assistant exports and the private service report
 /manuals/*.csv
 /manuals/informe-*.pdf
+/example_fotos

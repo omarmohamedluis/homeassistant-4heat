@@ -3,8 +3,17 @@
 Home Assistant integration for pellet stoves with a Tiemme 4Heat WiFi module,
 including an editable room temperature set point and an optional four-button
 RedPod P0147 profile. Enable the profile in the entry's **Configure** menu for
-power and AIR selectors, combustion phase, estimated fan level, the Er01
-alarm and PELL/UEnt readings. Recipe editing is disabled by default.
+power and AIR selectors, measured temperatures, current combustion power,
+estimated fan level and diagnostics. Version 0.7 removes duplicate entities
+and replaces the RedPod error switch with a single-press reset button.
+PELL and UEnt appear under Configuration. Power, AIR, PELL and UEnt stay
+available across operating phases and alarms when the module reports valid
+writable settings. Review dashboard and automation IDs after updating.
+
+The [native history card](https://github.com/omarmohamedluis/homeassistant-4heat/blob/master/examples/panel_diagnostico.yaml)
+compares combustion power and estimated fan level, room temperature and
+target, and PELL and UEnt. State timelines show phase changes and alarms.
+Adjust the example's Spanish entity IDs before adding the card to a dashboard.
 
 ### Installation with Marketplace
 

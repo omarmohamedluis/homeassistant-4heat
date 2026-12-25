@@ -14,6 +14,7 @@ from .const import (
     SENSOR_TYPES,
 )
 from .coordinator import FourHeatDataUpdateCoordinator
+from .entity import FourHeatEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,9 +24,40 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator: FourHeatDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id][
         DATA_COORDINATOR
     ]
-    async_add_entities(
-        FourHeatSwitch(coordinator, register, entry.title) for register in coordinator.swiches
-    )
+    if coordinator.redpod:
+        async_add_entities([RedPodPowerSwitch(coordinator, entry.title, "power")])
+        return
+    registers = [MODE_TYPE, ERROR_TYPE] if coordinator.supports_reset else [MODE_TYPE]
+    async_add_entities(FourHeatSwitch(coordinator, reg, entry.title) for reg in registers)
+
+
+class RedPodPowerSwitch(FourHeatEntity, SwitchEntity):
+    """Keep the power command independent of fault acknowledgement."""
+
+    _attr_icon = "mdi:power"
+
+    @property
+    def available(self):
+        return super().available and self.is_on is not None
+
+    @property
+    def is_on(self):
+        reading = (self.coordinator.data or {}).get(MODE_TYPE)
+        if not reading or reading[1] != "J":
+            return None
+        return reading[0] not in (0, 7, 8, 9)
+
+    @property
+    def extra_state_attributes(self):
+        return self.reading_attributes(MODE_TYPE, "calculated")
+
+    async def async_turn_on(self, **kwargs):
+        await self.coordinator.async_turn_on()
+        await self.coordinator.async_request_refresh()
+
+    async def async_turn_off(self, **kwargs):
+        await self.coordinator.async_turn_off()
+        await self.coordinator.async_request_refresh()
 
 
 class FourHeatSwitch(CoordinatorEntity, SwitchEntity):

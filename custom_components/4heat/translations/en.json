@@ -5,20 +5,20 @@
         "name": "Room target temperature"
       },
       "set_pellet_recipe": {
-        "name": "Adjust pellet feed (PELL)"
+        "name": "Pellet feed recipe (PELL)"
       },
       "set_air_recipe": {
-        "name": "Adjust combustion air (UEnt)"
+        "name": "Combustion air recipe (UEnt)"
       }
     },
     "binary_sensor": {
       "hopper_alarm": {
-        "name": "Pellet hopper safety thermostat (Er01)"
+        "name": "Hopper thermal protection (Er01)"
       }
     },
     "select": {
       "combustion_setting": {
-        "name": "Set combustion power",
+        "name": "Combustion power",
         "state": {
           "1": "P1",
           "2": "P2",
@@ -29,7 +29,7 @@
         }
       },
       "room_fan": {
-        "name": "Set room fan (AIR)",
+        "name": "Room fan (AIR)",
         "state": {
           "1": "1",
           "2": "2",
@@ -41,8 +41,8 @@
       }
     },
     "sensor": {
-      "combustion_phase": {
-        "name": "Combustion phase",
+      "operating_state": {
+        "name": "State",
         "state": {
           "off": "Off",
           "check_up": "Check-up",
@@ -54,35 +54,65 @@
           "blocked": "Blocked",
           "recover_ignition": "Recovering ignition",
           "standby": "Standby",
-          "p1": "P1",
-          "p2": "P2",
-          "p3": "P3",
-          "p4": "P4",
-          "p5": "P5"
+          "run": "Running",
+          "run_m": "Running (M)",
+          "other": "Unrecognized state"
         }
       },
-      "heating_fan_output": {
-        "name": "Heating fan output",
+      "error": {
+        "name": "Error",
         "state": {
-          "off": "Off",
-          "level_1": "Estimated level 1",
-          "level_2": "Estimated level 2",
-          "level_3": "Estimated level 3",
-          "level_4": "Estimated level 4",
-          "level_5": "Estimated level 5"
+          "none": "None",
+          "er01": "Er01 · Hopper safety thermostat",
+          "er02": "Er02 · Flue pressure switch",
+          "er03": "Er03 · Flame out",
+          "er05": "Er05 · High exhaust temperature",
+          "er07": "Er07 · No exhaust fan speed signal",
+          "er08": "Er08 · Exhaust fan regulation fault",
+          "er12": "Er12 · Ignition failed",
+          "er15": "Er15 · Power outage",
+          "er16": "Er16 · Display communication fault",
+          "er39": "Er39 · Differential pressure sensor fault",
+          "er44": "Er44 · Door open",
+          "other": "Unrecognized error"
         }
+      },
+      "room_temperature": {
+        "name": "Room temperature"
+      },
+      "exhaust_temperature": {
+        "name": "Exhaust temperature"
+      },
+      "combustion_power": {
+        "name": "Current combustion power"
       },
       "room_fan_level": {
         "name": "Estimated room fan level"
       },
       "extractor_speed": {
-        "name": "Exhaust fan reading"
+        "name": "Exhaust fan"
       },
-      "pellet_recipe": {
-        "name": "Pellet feed recipe (PELL)"
+      "service_remaining": {
+        "name": "Hours until service"
       },
-      "air_recipe": {
-        "name": "Combustion air recipe (UEnt)"
+      "service_counter": {
+        "name": "Service counter"
+      },
+      "airflow": {
+        "name": "Airflow"
+      },
+      "ducted_fan": {
+        "name": "Ducted fan setting"
+      }
+    },
+    "switch": {
+      "power": {
+        "name": "Power"
+      }
+    },
+    "button": {
+      "reset_error": {
+        "name": "Reset error"
       }
     }
   },
@@ -108,10 +138,9 @@
     "step": {
       "init": {
         "title": "Four-button panel",
-        "description": "Only enable this profile for the RedPod P0147 with a four-button panel. Recipes affect combustion. Verify their readings on the display before enabling edits. Have any safety trips checked by a technician first.",
+        "description": "This profile adds power, AIR, PELL and UEnt controls for the four-button RedPod P0147. PELL and UEnt affect combustion. Verify their readings on the stove display.",
         "data": {
-          "redpod_four_button": "RedPod P0147 with four buttons",
-          "edit_recipes": "Allow recipe changes when off and free of alarms"
+          "redpod_four_button": "RedPod P0147 with four buttons"
         }
       }
     }

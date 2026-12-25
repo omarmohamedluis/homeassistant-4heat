@@ -1,0 +1,78 @@
+# Tarjeta manual de Home Assistant para la RedPod de cuatro botones.
+# Ajusta los identificadores al nombre de tu dispositivo.
+type: vertical-stack
+cards:
+  - type: history-graph
+    title: Estado y alarmas
+    hours_to_show: 6
+    entities:
+      - entity: sensor.salon_pellets_estado
+        name: Fase
+      - entity: sensor.salon_pellets_error
+        name: Error
+      - entity: binary_sensor.salon_pellets_proteccion_termica_de_la_cuba_er01
+        name: Cuba (Er01)
+      - entity: switch.salon_pellets_encendido
+        name: Encendido
+
+  - type: history-graph
+    title: Temperatura de humos
+    hours_to_show: 6
+    entities:
+      - entity: sensor.salon_pellets_temperatura_de_humos
+        name: Humos
+
+  - type: history-graph
+    title: Niveles en funcionamiento
+    hours_to_show: 6
+    min_y_axis: 0
+    max_y_axis: 5
+    entities:
+      - entity: sensor.salon_pellets_potencia_actual
+        name: Potencia
+      - entity: sensor.salon_pellets_ventilador_ambiente_estimado
+        name: Ventilador estimado
+
+  - type: history-graph
+    title: Ajustes seleccionados
+    hours_to_show: 6
+    entities:
+      - entity: select.salon_pellets_potencia_de_combustion
+        name: Potencia
+      - entity: select.salon_pellets_ventilador_ambiente_air
+        name: AIR
+
+  - type: history-graph
+    title: Temperatura del salón
+    hours_to_show: 6
+    entities:
+      - entity: sensor.salon_pellets_temperatura_ambiente
+        name: Ambiente
+      - entity: number.salon_pellets_temperatura_de_demanda
+        name: Consigna
+
+  # Las lecturas del extractor y del caudal usan escalas distintas.
+  - type: history-graph
+    title: Extractor de humos
+    hours_to_show: 6
+    entities:
+      - entity: sensor.salon_pellets_extractor_de_humos
+        name: Lectura del extractor
+
+  - type: history-graph
+    title: Flujo de aire
+    hours_to_show: 6
+    entities:
+      - entity: sensor.salon_pellets_flujo_de_aire
+        name: Lectura de flujo
+
+  - type: history-graph
+    title: Recetas de combustión
+    hours_to_show: 6
+    min_y_axis: -7
+    max_y_axis: 7
+    entities:
+      - entity: number.salon_pellets_receta_de_pellets_pell
+        name: Pellets (PELL)
+      - entity: number.salon_pellets_receta_de_aire_uent
+        name: Aire (UEnt)

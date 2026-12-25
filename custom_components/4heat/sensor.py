@@ -1,13 +1,21 @@
-"""The 4Heat integration."""
+"""Generic 4Heat readings and the four-button RedPod profile."""
 
 import logging
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import CONF_MONITORED_CONDITIONS, EntityCategory
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    CONF_MONITORED_CONDITIONS,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    AIR_RECIPE,
     ATTR_MARKER,
     ATTR_NUM_VAL,
     ATTR_READING_ID,
@@ -19,72 +27,114 @@ from .const import (
     ERROR_TYPE,
     EXTRACTOR_TYPE,
     HEATING_FAN_OUTPUT_TYPE,
+    LEVEL_SETTINGS,
     MODE_NAMES,
     MODE_TYPE,
-    PELLET_RECIPE,
     POWER_NAMES,
     POWER_TYPE,
     RECIPES,
     ROOM_FAN_SETTING_TYPE,
+    ROOM_TARGET_READ_TYPE,
+    ROOM_TARGET_WRITE_TYPE,
     SENSOR_TYPES,
-    UNIDENTIFIED_REDPOD_REGISTERS,
 )
 from .coordinator import FourHeatDataUpdateCoordinator
 from .entity import FourHeatEntity
 from .redpod import (
+    ERROR_STATES,
     FAN_LEVELS,
-    FAN_OUTPUT_STATES,
-    PHASE_OPTIONS,
-    combustion_phase,
-    decode_recipe,
+    OPERATING_STATES,
+    combustion_level,
+    setting_value,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Add an FourHeat entry."""
+    """Set up the requested profile without duplicate register sensors."""
     coordinator: FourHeatDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id][
         DATA_COORDINATOR
     ]
     sensor_ids = dict.fromkeys(
         item[1:6] for item in entry.data[CONF_MONITORED_CONDITIONS] if len(item) > 5
     )
-    if coordinator.redpod or ROOM_FAN_SETTING_TYPE in coordinator.data or HEATING_FAN_OUTPUT_TYPE in coordinator.data:
-        sensor_ids[HEATING_FAN_OUTPUT_TYPE] = None
-
-    entities = [
-        FourHeatDevice(coordinator, sensor_id, entry.title) for sensor_id in sensor_ids
-    ]
     if coordinator.redpod:
-        entities.extend(
+        # Keep a single source per setting. The number and select platforms
+        # report the corresponding readbacks, including the signed recipes.
+        registers = set(sensor_ids) | set(coordinator.data or {})
+        registers.update((HEATING_FAN_OUTPUT_TYPE, EXTRACTOR_TYPE))
+        registers.difference_update(LEVEL_SETTINGS)
+        registers.difference_update((ROOM_TARGET_READ_TYPE, ROOM_TARGET_WRITE_TYPE))
+        registers.difference_update(RECIPES)
+        async_add_entities(
             FourHeatPanelSensor(coordinator, entry.title, register)
-            for register in PANEL_SENSORS
-            if register != EXTRACTOR_TYPE or register not in sensor_ids
+            for register in sorted(registers)
         )
-    async_add_entities(entities)
+        return
+
+    if ROOM_FAN_SETTING_TYPE in coordinator.data or HEATING_FAN_OUTPUT_TYPE in coordinator.data:
+        sensor_ids[HEATING_FAN_OUTPUT_TYPE] = None
+    async_add_entities(
+        FourHeatDevice(coordinator, sensor_id, entry.title) for sensor_id in sensor_ids
+    )
 
 
+# Register, translation key and origin of the displayed value. On this board
+# neither the air flow unit nor the scale of the extractor is confirmed.
 PANEL_SENSORS = {
-    COMBUSTION_TYPE: ("combustion_phase", "mdi:fire"),
-    HEATING_FAN_OUTPUT_TYPE: ("room_fan_level", "mdi:fan"),
-    EXTRACTOR_TYPE: ("extractor_speed", "mdi:fan"),
-    PELLET_RECIPE: (RECIPES[PELLET_RECIPE], "mdi:grain"),
-    AIR_RECIPE: (RECIPES[AIR_RECIPE], "mdi:weather-windy"),
+    MODE_TYPE: ("operating_state", "decoded"),
+    ERROR_TYPE: ("error", "decoded"),
+    "30005": ("exhaust_temperature", "direct"),
+    "30006": ("room_temperature", "direct"),
+    COMBUSTION_TYPE: ("combustion_power", "calculated"),
+    HEATING_FAN_OUTPUT_TYPE: ("room_fan_level", "estimated"),
+    EXTRACTOR_TYPE: ("extractor_speed", "direct"),
+}
+PANEL_DIAGNOSTICS = {
+    "20118": ("service_counter", "direct"),
+    "20119": ("service_remaining", "direct"),
+    "30026": ("airflow", "direct"),
+    "20614": ("ducted_fan", "direct"),
+}
+PANEL_ENUMS = {
+    MODE_TYPE: [*dict.fromkeys(OPERATING_STATES.values()), "other"],
+    ERROR_TYPE: [*ERROR_STATES.values(), "other"],
+}
+# The frontend can graph unitless measurements without inventing units.
+PANEL_MEASUREMENTS = {
+    "30005", "30006", COMBUSTION_TYPE, HEATING_FAN_OUTPUT_TYPE,
+    EXTRACTOR_TYPE, "30026",
 }
 
 
 class FourHeatPanelSensor(FourHeatEntity, SensorEntity):
-    """Provide the additional panel readings and their original register values."""
+    """Report one value per register on a four-button RedPod."""
 
     def __init__(self, coordinator, name, register):
-        key, icon = PANEL_SENSORS[register]
+        description = PANEL_SENSORS.get(register) or PANEL_DIAGNOSTICS.get(register)
+        key, self.source = description or (f"raw_{register}", "unknown")
         super().__init__(coordinator, name, key)
         self.register = register
-        self._attr_icon = icon
-        if register == COMBUSTION_TYPE:
+        if register not in PANEL_SENSORS:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        if not description:
+            self._attr_name = f"UN {register}"
+            self._attr_translation_key = None
+            self._attr_entity_registry_visible_default = False
+            self._attr_icon = "mdi:help-circle-outline"
+        else:
+            self._attr_icon = SENSOR_TYPES[register][2]
+        if register in PANEL_MEASUREMENTS:
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        if register in PANEL_ENUMS:
             self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = PHASE_OPTIONS
+            self._attr_options = PANEL_ENUMS[register]
+        elif register in ("30005", "30006"):
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+        elif register == "20119":
+            self._attr_native_unit_of_measurement = UnitOfTime.HOURS
 
     @property
     def native_value(self):
@@ -93,26 +143,38 @@ class FourHeatPanelSensor(FourHeatEntity, SensorEntity):
         if not reading:
             return None
         raw, marker = reading
-        if self.register in RECIPES:
-            return decode_recipe(raw) if marker == "B" else None
-        if marker != "J":
+        if marker != "J" and (
+            self.register in PANEL_ENUMS or self.register in PANEL_MEASUREMENTS
+        ):
             return None
+        if self.register == MODE_TYPE:
+            return OPERATING_STATES.get(raw, "other")
+        if self.register == ERROR_TYPE:
+            return ERROR_STATES.get(raw, "other")
         if self.register == COMBUSTION_TYPE:
-            return combustion_phase(data)
+            return combustion_level(data.get(MODE_TYPE), raw)
         if self.register == HEATING_FAN_OUTPUT_TYPE:
             return FAN_LEVELS.get(raw)
         return raw
 
     @property
     def available(self):
-        return super().available and self.native_value is not None
+        return super().available and self.register in (self.coordinator.data or {})
 
     @property
     def extra_state_attributes(self):
-        reading = (self.coordinator.data or {}).get(self.register)
-        if reading:
-            return {ATTR_READING_ID: self.register, ATTR_NUM_VAL: reading[0]}
-        return None
+        attrs = self.reading_attributes(self.register, self.source)
+        if not attrs:
+            return None
+        if self.register == MODE_TYPE:
+            # Keep the panel's four settings together on the state sensor.
+            for register, key in (LEVEL_SETTINGS | RECIPES).items():
+                attrs[key] = setting_value(self.coordinator.data, register)
+        if self.register == ERROR_TYPE and attrs[ATTR_NUM_VAL]:
+            attrs["display_code"] = f"Er{attrs[ATTR_NUM_VAL]:02d}"
+        if self.register == COMBUSTION_TYPE:
+            attrs["mode_code"] = self.coordinator.data.get(MODE_TYPE, [None])[0]
+        return attrs
 
 
 class FourHeatDevice(CoordinatorEntity, SensorEntity):
@@ -124,18 +186,6 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
         self._sensor, self._unit_of_measurement, self._icon = SENSOR_TYPES.get(
             sensor_type, (f"UN {sensor_type}", None, "mdi:help-circle-outline")
         )
-        if coordinator.redpod and sensor_type in UNIDENTIFIED_REDPOD_REGISTERS:
-            self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        # Keep the original entity IDs and names. Reuse the panel translations
-        # for the same operating phases on the existing combustion sensor.
-        if coordinator.redpod and sensor_type == COMBUSTION_TYPE:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_translation_key = "combustion_phase"
-            self._attr_options = PHASE_OPTIONS
-        if coordinator.redpod and sensor_type == HEATING_FAN_OUTPUT_TYPE:
-            self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_translation_key = "heating_fan_output"
-            self._attr_options = list(FAN_OUTPUT_STATES.values())
         self._name = name
         self.type = sensor_type
         self.coordinator = coordinator
@@ -156,15 +206,7 @@ class FourHeatDevice(CoordinatorEntity, SensorEntity):
             return None  # Evita di inviare valori non validi
 
         try:
-            raw_value, marker = self.coordinator.data[self.type]
-
-            if self.coordinator.redpod:
-                if self.type == ROOM_FAN_SETTING_TYPE and raw_value == 6:
-                    return "Auto"
-                if self.type == COMBUSTION_TYPE:
-                    return combustion_phase(self.coordinator.data) if marker == "J" else None
-                if self.type == HEATING_FAN_OUTPUT_TYPE:
-                    return FAN_OUTPUT_STATES.get(raw_value) if marker == "J" else None
+            raw_value = self.coordinator.data[self.type][0]
 
             # Controlla se il valore è None o non valido
             if raw_value is None:

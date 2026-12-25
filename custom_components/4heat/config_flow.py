@@ -14,7 +14,6 @@ from homeassistant.core import HomeAssistant, callback
 from requests.exceptions import ConnectTimeout, HTTPError
 
 from .const import (
-    CONF_EDIT_RECIPES,
     CONF_MODE,
     CONF_REDPOD,
     DATA_QUERY,
@@ -140,16 +139,14 @@ class FourHeatOptionsFlow(config_entries.OptionsFlow):
     """Keep model-specific controls opt-in for each stove."""
 
     async def async_step_init(self, user_input=None):
-        options = self.config_entry.options
         if user_input is not None:
-            if not user_input[CONF_REDPOD]:
-                user_input[CONF_EDIT_RECIPES] = False
-            return self.async_create_entry(title="", data={**options, **user_input})
+            return self.async_create_entry(title="", data=user_input)
 
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({
-                vol.Required(key, default=options.get(key, False)): bool
-                for key in (CONF_REDPOD, CONF_EDIT_RECIPES)
+                vol.Required(
+                    CONF_REDPOD, default=self.config_entry.options.get(CONF_REDPOD, False)
+                ): bool,
             }),
         )
