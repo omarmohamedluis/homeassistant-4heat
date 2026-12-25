@@ -25,6 +25,7 @@ from .const import (
     DOMAIN,
     ERROR_NAMES,
     ERROR_TYPE,
+    EXTRACTOR_REFERENCE_TYPE,
     EXTRACTOR_TYPE,
     HEATING_FAN_OUTPUT_TYPE,
     LEVEL_SETTINGS,
@@ -33,6 +34,7 @@ from .const import (
     POWER_NAMES,
     POWER_TYPE,
     RECIPES,
+    REDPOD_FAN_READINGS,
     ROOM_FAN_SETTING_TYPE,
     ROOM_TARGET_READ_TYPE,
     ROOM_TARGET_WRITE_TYPE,
@@ -63,7 +65,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         # Keep a single source per setting. The number and select platforms
         # report the corresponding readbacks, including the signed recipes.
         registers = set(sensor_ids) | set(coordinator.data or {})
-        registers.update((HEATING_FAN_OUTPUT_TYPE, EXTRACTOR_TYPE))
+        registers.update(REDPOD_FAN_READINGS)
         registers.difference_update(LEVEL_SETTINGS)
         registers.difference_update((ROOM_TARGET_READ_TYPE, ROOM_TARGET_WRITE_TYPE))
         registers.difference_update(RECIPES)
@@ -89,6 +91,7 @@ PANEL_SENSORS = {
     "30006": ("room_temperature", "direct"),
     COMBUSTION_TYPE: ("combustion_power", "calculated"),
     HEATING_FAN_OUTPUT_TYPE: ("room_fan_level", "estimated"),
+    EXTRACTOR_REFERENCE_TYPE: ("extractor_reference", "direct"),
     EXTRACTOR_TYPE: ("extractor_speed", "direct"),
 }
 PANEL_DIAGNOSTICS = {
@@ -103,8 +106,7 @@ PANEL_ENUMS = {
 }
 # The frontend can graph unitless measurements without inventing units.
 PANEL_MEASUREMENTS = {
-    "30005", "30006", COMBUSTION_TYPE, HEATING_FAN_OUTPUT_TYPE,
-    EXTRACTOR_TYPE, "30026",
+    "30005", "30006", COMBUSTION_TYPE, *REDPOD_FAN_READINGS, "30026",
 }
 
 

@@ -46,8 +46,10 @@ ERROR_TYPE = "30002"
 POWER_TYPE = "20364"
 COMBUSTION_TYPE = "30011"
 ROOM_FAN_SETTING_TYPE = "20575"
+EXTRACTOR_REFERENCE_TYPE = "30008"
 HEATING_FAN_OUTPUT_TYPE = "30009"
 EXTRACTOR_TYPE = "30025"
+REDPOD_FAN_READINGS = (EXTRACTOR_REFERENCE_TYPE, HEATING_FAN_OUTPUT_TYPE, EXTRACTOR_TYPE)
 PELLET_RECIPE = "20189"
 AIR_RECIPE = "20185"
 RECIPES = {PELLET_RECIPE: "pellet_recipe", AIR_RECIPE: "air_recipe"}
@@ -70,7 +72,7 @@ SENSOR_TYPES = {
     "30005": ["Exhaust temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer-high"],
     "30006": ["Room temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer"],
     "30007": ["Inputs", None, ""],
-    "30008": ["Combustion fan", None, ""], #RPM
+    EXTRACTOR_REFERENCE_TYPE: ["Combustion fan", None, "mdi:fan-chevron-up"],
     HEATING_FAN_OUTPUT_TYPE: ["Heating fan output", None, "mdi:fan"],
     COMBUSTION_TYPE: ["Combustion power", None, "mdi:fire"],
     "30012": ["Puffer temperature", UnitOfTemperature.CELSIUS, ""],

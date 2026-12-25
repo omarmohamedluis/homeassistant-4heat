@@ -456,25 +456,59 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_redpod_poll_batches_reads_and_drops_stale_data(self):
         self.coordinator.redpod = True
-        query = protocol.read_query("I30009", "I30025", "A20189", "A20185")
+        query = protocol.read_query("I30008", "I30009", "I30025", "A20189", "A20185")
         self.replies_by_query = {
             const.DATA_QUERY: [
-                b'["SEL","5","J30001000000000000","J30002000000000000",',
+                b'["SEL","6","J30001000000000000","J30002000000000000","J30025000000001600",',
                 b'"B20575000000000006","B20364000000000006","J30138000000000025"]'
             ],
-            query: [b'["SEC","4","J30009000000000132","J30025000000001910",',
+            query: [b'["SEC","5","J30008000000001918","J30009000000000132","J30025000000001910",',
                     b'"B20189000000065530","B20185000000000003"]'],
         }
         self.coordinator.data = await self.coordinator._async_update_data()
         self.assertEqual(self.commands, [const.DATA_QUERY, query])
         self.assertEqual(self.coordinator.data["20189"], [65530, "B"])
         self.assertEqual(self.coordinator.data["20185"], [3, "B"])
+        self.assertEqual(self.coordinator.data["30008"], [1918, "J"])
         self.assertEqual(self.coordinator.data["30009"], [132, "J"])
         self.assertEqual(self.coordinator.data["30025"], [1910, "J"])
         self.replies_by_query[query] = [b'["SEC","2","J20189000000000002","J30001000000000005"]']
         self.replies_by_query[const.DATA_QUERY] = [b'["SEL","1","J30001000000000000"]']
         self.reply = [b'["ERR","0"]']
         self.assertEqual(await self.coordinator._async_update_data(), {"30001": [0, "J"]})
+
+    async def test_unsupported_reference_preserves_other_fan_and_recipe_readings(self):
+        self.coordinator.redpod = True
+        self.coordinator.data = {"30008": [2200, "J"]}
+        query = coordinator_module._REDPOD_QUERY
+        legacy = protocol.read_query("I30009", "I30025", "A20189", "A20185")
+        self.replies_by_query = {
+            const.DATA_QUERY: [
+                b'["SEL","3","B20575000000000005","B20364000000000006","J30138000000000025"]'
+            ],
+            query: [b'["ERR","0"]'],
+            legacy: [
+                # Ignore an unsolicited reference in the fallback response.
+                b'["SEC","5","J30008000000002200","J30009000000000190","J30025000000001500",'
+                b'"B20189000000065529","B20185000000000002"]'
+            ],
+        }
+        data = await self.coordinator._async_update_data()
+        self.assertEqual(self.commands, [const.DATA_QUERY, query, legacy])
+        self.assertNotIn("30008", data)
+        self.assertEqual(data["30025"], [1500, "J"])
+        self.assertEqual(data["30009"], [190, "J"])
+        self.assertEqual(data["20189"], [65529, "B"])
+        self.assertEqual(data["20185"], [2, "B"])
+
+        # A partial response still contains usable readings. Never replay a
+        # previous reference or treat a writable marker as a fan measurement.
+        self.commands.clear()
+        self.replies_by_query[query] = [b'["SEC","2","B30008000000002200","J30025000000002560"]']
+        data = await self.coordinator._async_update_data()
+        self.assertEqual(self.commands, [const.DATA_QUERY, query])
+        self.assertNotIn("30008", data)
+        self.assertEqual(data["30025"], [2560, "J"])
 
     async def test_short_error_reply_uses_fresh_controls_and_preserves_alarm(self):
         self.coordinator.redpod = True
@@ -483,7 +517,10 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.replies_by_query = {
             const.DATA_QUERY: [b'["ERR","0"]'],
             const.ERROR_QUERY: [b'["SEC","2","J30001000000000009","J30002000000000001"]'],
-            coordinator_module._REDPOD_QUERY: [b'["SEC","2","B20189000000065530","B20185000000000004"]'],
+            coordinator_module._REDPOD_QUERY: [
+                b'["SEC","4","J30008000000002200","J30025000000001500",'
+                b'"B20189000000065530","B20185000000000004"]'
+            ],
             missing: [
                 b'["SEC","4","B20364000000000006","B20575000000000005",',
                 b'"J30138000000000024","J30002000000000000"]'
@@ -494,6 +531,8 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
             const.DATA_QUERY, const.ERROR_QUERY, coordinator_module._REDPOD_QUERY, missing,
         ])
         self.assertEqual(data["30002"], [1, "J"])
+        self.assertEqual(data["30008"], [2200, "J"])
+        self.assertEqual(data["30025"], [1500, "J"])
         self.assertEqual(data["20575"], [5, "B"])
         self.assertEqual(data["20364"], [6, "B"])
         self.assertEqual(data["30138"], [24, "J"])
@@ -546,6 +585,9 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         for register, value in (("20189", 1), ("20185", 0), ("20575", 7), ("20364", 0)):
             with self.assertRaises(HomeAssistantError):
                 await self.coordinator.async_set_value(register, value)
+        for register in ("30008", "30009", "30025"):
+            with self.assertRaises(HomeAssistantError):
+                await self.coordinator.async_set_value(register, 1)
         self.assertEqual(self.commands, [])
 
     async def test_unidentified_panel_registers_are_diagnostics_only(self):

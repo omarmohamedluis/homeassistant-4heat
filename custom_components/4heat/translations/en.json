@@ -89,6 +89,9 @@
       "room_fan_level": {
         "name": "Estimated room fan level"
       },
+      "extractor_reference": {
+        "name": "Exhaust fan reference"
+      },
       "extractor_speed": {
         "name": "Exhaust fan"
       },

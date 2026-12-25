@@ -89,6 +89,9 @@
       "room_fan_level": {
         "name": "Ventilador ambiente estimado"
       },
+      "extractor_reference": {
+        "name": "Referencia del extractor"
+      },
       "extractor_speed": {
         "name": "Extractor de humos"
       },

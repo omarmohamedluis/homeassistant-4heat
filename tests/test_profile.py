@@ -35,7 +35,7 @@ def read_module(host, command, **kwargs):
         return ["SEC", "1", "J30009000000000000"]
     if command == coordinator._REDPOD_QUERY:
         return [
-            "SEC", "4", "J30009000000000000", "J30025000000000000",
+            "SEC", "5", "J30008000000000000", "J30009000000000000", "J30025000000000000",
             "B20189000000065530", "B20185000000000003",
         ]
     raise AssertionError(f"Unexpected request {command!r}")
@@ -92,6 +92,7 @@ class ProfileReloadTests(unittest.IsolatedAsyncioTestCase):
             "sensor.pellets_temperatura_de_humos": "°C",
             "sensor.pellets_potencia_actual": None,
             "sensor.pellets_ventilador_ambiente_estimado": None,
+            "sensor.pellets_referencia_del_extractor": None,
             "sensor.pellets_extractor_de_humos": None,
             "sensor.pellets_flujo_de_aire": None,
         }
@@ -124,6 +125,45 @@ class ProfileReloadTests(unittest.IsolatedAsyncioTestCase):
         for domain in ("select", "number", "binary_sensor", "switch"):
             expected.update(states.async_entity_ids(domain))
         self.assertEqual(included, expected)
+        extractor = next(c for c in card["cards"] if c["title"] == "Extractor de humos")
+        self.assertEqual(
+            [item["entity"] for item in extractor["entities"]],
+            ["sensor.salon_pellets_referencia_del_extractor", "sensor.salon_pellets_extractor_de_humos"],
+        )
+        self.assertEqual(len({item["color"] for item in extractor["entities"]}), 2)
+        self.write.assert_not_called()
+        await self.hass.config_entries.async_unload(self.entry.entry_id)
+
+    async def test_extractor_pair_handles_missing_and_zero_readings_independently(self):
+        reference = "sensor.pellets_referencia_del_extractor"
+        feedback = "sensor.pellets_extractor_de_humos"
+        states = self.hass.states
+        self.assertIsNone(states.get(reference))
+
+        def partial(host, command, **kwargs):
+            if command == coordinator._REDPOD_QUERY:
+                return ["SEC", "1", "J30025000000001500"]
+            return read_module(host, command, **kwargs)
+
+        with patch.object(coordinator, "exchange", partial):
+            await self.set_profile(True)
+        self.assertEqual(states.get(reference).state, "unavailable")
+        self.assertEqual(states.get(feedback).state, "1500")
+        module = self.hass.data["4heat"][self.entry.entry_id]["corrdinator"]
+        module.async_set_updated_data({"30008": [2200, "J"], "30025": [2560, "J"]})
+        state = states.get(reference)
+        self.assertEqual(state.state, "2200")
+        self.assertEqual(state.attributes["reading_id"], "30008")
+        self.assertEqual(state.attributes["num_val"], 2200)
+        self.assertEqual(state.attributes["marker"], "J")
+        self.assertEqual(state.attributes["data_source"], "direct")
+        self.assertEqual(states.get(feedback).state, "2560")
+        module.async_set_updated_data({"30008": [0, "J"]})
+        self.assertEqual(states.get(reference).state, "0")
+        self.assertEqual(states.get(feedback).state, "unavailable")
+        module.async_set_updated_data({"30008": [2200, "B"], "30025": [0, "J"]})
+        self.assertEqual(states.get(reference).state, "unknown")
+        self.assertEqual(states.get(feedback).state, "0")
         self.write.assert_not_called()
         await self.hass.config_entries.async_unload(self.entry.entry_id)
 
@@ -192,8 +232,8 @@ class ProfileReloadTests(unittest.IsolatedAsyncioTestCase):
                 config_entry=self.entry, suggested_object_id=f"old_{key}",
             )
         await self.set_profile(True)
-        self.assertEqual(self.layout(), {"controls": 4, "sensors": 7, "config": 3, "diagnostic": 5})
-        self.assertEqual(len(self.registered()), 25)
+        self.assertEqual(self.layout(), {"controls": 4, "sensors": 8, "config": 3, "diagnostic": 5})
+        self.assertEqual(len(self.registered()), 26)
         hidden = {item.entity_id for item in self.registered() if item.hidden}
         self.assertEqual(hidden, {
             f"sensor.pellets_un_{code}" for code in (20369, 20570, 30046, 30139, 30142, 30143)
@@ -273,8 +313,8 @@ class ProfileReloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states.get("number.pellets_receta_de_pellets_pell").state, "unavailable")
         await self.hass.config_entries.async_reload(self.entry.entry_id)
         await self.hass.async_block_till_done()
-        self.assertEqual(self.layout(), {"controls": 4, "sensors": 7, "config": 3, "diagnostic": 5})
-        self.assertEqual(len(self.registered()), 25)
+        self.assertEqual(self.layout(), {"controls": 4, "sensors": 8, "config": 3, "diagnostic": 5})
+        self.assertEqual(len(self.registered()), 26)
         await self.set_profile(False)
         self.assertEqual(set(states.async_entity_ids()), initial)
         self.assertEqual(states.get("sensor.pellets_heating_fan_output").state, "0")

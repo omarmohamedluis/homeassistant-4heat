@@ -55,9 +55,14 @@ cards:
   - type: history-graph
     title: Extractor de humos
     hours_to_show: 6
+    expand_legend: true
     entities:
+      - entity: sensor.salon_pellets_referencia_del_extractor
+        name: Referencia
+        color: '#b388ff'
       - entity: sensor.salon_pellets_extractor_de_humos
-        name: Lectura del extractor
+        name: Lectura
+        color: '#36bf78'
 
   - type: history-graph
     title: Flujo de aire

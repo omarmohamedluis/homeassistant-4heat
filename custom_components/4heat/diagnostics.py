@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DATA_COORDINATOR, DATA_QUERY, DOMAIN
+from .const import DATA_COORDINATOR, DATA_QUERY, DOMAIN, REDPOD_FAN_READINGS
 from .protocol import FourHeatProtocolError, read_query
 
 _DIAGNOSTIC_REGISTERS = (
@@ -16,9 +16,7 @@ _DIAGNOSTIC_REGISTERS = (
     "I30003",
     "I30004",
     "I30007",
-    "I30008",  # Combustion fan reference.
-    "I30009",
-    "I30025",  # Actual combustion fan speed when equipped with a tachometer.
+    *(f"I{register}" for register in REDPOD_FAN_READINGS),
     "I40007",
     "I40016",
     "I50001",

@@ -52,19 +52,26 @@ buttons** and save. In Spanish, open **Ajustes → Dispositivos y servicios →
 4Heat → Configurar → RedPod P0147 de cuatro botones**. The entry reloads in
 place. Other stoves keep the generic profile by default.
 
-**Upgrading to 0.7.0.** The four-button profile replaces the old sensor and
+**Upgrading from 0.7 to 0.8.** Restart Home Assistant after the update.
+Existing four-button entries automatically gain a read-only **Exhaust fan
+reference** sensor (**Referencia del extractor** in Spanish). The existing
+exhaust fan entity keeps its ID. To compare the signals, update the extractor
+card using the [history example](examples/panel_diagnostico.yaml). Reference
+history starts with the first recorded sample.
+
+**Upgrading from before 0.7.** The four-button profile replaces the old sensor and
 switch layout on the same entry. It removes redundant registry entries,
 including the old error switch. Check entity IDs in your dashboard and
 automations after the update. Names depend on the Home Assistant language.
 The integration does not migrate history or rewrite automations.
 
 On a P0147 with the full command set and the registers listed below,
-the device shows **19 entities**.
+the device shows **20 entities**.
 
 | Section | Count | Entities |
 | --- | ---: | --- |
 | Controls | 4 | Power switch, room target temperature, combustion power selector, room fan selector (AIR) |
-| Sensors | 7 | State, error, room temperature, exhaust temperature, current combustion power, estimated room fan level, exhaust fan reading |
+| Sensors | 8 | State, error, room temperature, exhaust temperature, current combustion power, estimated room fan level, exhaust fan reference and reading |
 | Configuration | 3 | Pellet feed (PELL), combustion air (UEnt), error reset button |
 | Diagnostics | 5 | Hours until service, service counter, hopper thermal protection (Er01), airflow, ducted fan setting |
 
@@ -133,14 +140,24 @@ match your installation. The integration leaves dashboards unchanged.
 | State timelines | Selected combustion power and room fan (AIR), including Auto |
 | Level chart | Current combustion power and estimated fan level on a 0–5 scale |
 | Room temperature chart | Room temperature and target temperature in °C |
-| Separate charts | Exhaust temperature, exhaust fan reading and airflow, each on its own scale |
+| Exhaust fan chart | Board reference (`30008`, purple) and reported reading (`30025`, green) |
+| Separate charts | Exhaust temperature and airflow, each on its own scale |
 | Recipe chart | PELL and UEnt on a −7 to +7 scale |
 
-Both temperatures, current combustion power, estimated fan level, exhaust
-fan reading and airflow use the [measurement state class](https://contributors.home-assistant.io/core/entities/sensor/)
+Both temperatures, current combustion power, estimated fan level, both exhaust
+fan signals and airflow use the [measurement state class](https://contributors.home-assistant.io/core/entities/sensor/)
 for numeric graphs and long-term statistics when recorded. The target and
-recipes are already numeric controls. The integration leaves the units of
-the two uncalibrated readings blank. Older recorded states are unchanged.
+recipes are already numeric controls. Older recorded states are unchanged.
+
+The four-button profile requests `30008` and `30025` in the same read-only
+batch about once a minute, including during shutdown. If the board rejects
+the whole batch, the integration requests the previous set of registers
+without `30008`. Missing readings become unavailable. A reported zero stays zero.
+
+On the P0147, `30008` appears to be the controller's fan reference.
+Both signals use raw values without an RPM unit. A difference between the
+lines can help locate when the signals diverged. The graph alone cannot
+distinguish a speed change from a feedback or measurement problem.
 
 ### Room target temperature
 
@@ -190,7 +207,9 @@ share one Home Assistant control.
 | `30002` | Error | Current error code; 0 = no error. Decoded error descriptions are shown when known. |
 | `30005` | Exhaust temperature | Flue gas temperature, in °C. |
 | `30006` | Room temperature | Measured room temperature, in °C. |
+| `30008` | Exhaust fan reference | Apparent target reported by the board. Read-only, unit unconfirmed. |
 | `30011` | Combustion power | Levels 1–5 in Run or Run M. The four-button profile checks the phase in `30001`. |
+| `30025` | Exhaust fan | Reported fan reading. Compare with `30008` and the stove display. |
 | `30138` | Room target temperature | Thermostat set point readback, in °C. Written through `20493`. |
 
 Read/write mapping, fan settings and `20119` were independently checked on a

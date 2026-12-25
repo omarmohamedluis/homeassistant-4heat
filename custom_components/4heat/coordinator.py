@@ -17,12 +17,13 @@ from .const import (
     DOMAIN,
     ERROR_QUERY,
     ERROR_TYPE,
-    EXTRACTOR_TYPE,
+    EXTRACTOR_REFERENCE_TYPE,
     HEATING_FAN_OUTPUT_QUERY,
     HEATING_FAN_OUTPUT_TYPE,
     LEVEL_SETTINGS,
     MODES,
     RECIPES,
+    REDPOD_FAN_READINGS,
     RESULT_ERROR,
     ROOM_FAN_SETTING_TYPE,
     ROOM_TARGET_READ_TYPE,
@@ -34,14 +35,23 @@ from .redpod import encode_recipe, setting_value
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _read_batch(expected: dict[str, str]) -> bytes:
+    """Request the registers whose reply markers are listed in expected."""
+    return read_query(*(
+        f"A{key}" if marker == "B" else f"I{key}"
+        for key, marker in expected.items()
+    ))
+
+
 _REDPOD_READS = {
-    HEATING_FAN_OUTPUT_TYPE: "J",
-    EXTRACTOR_TYPE: "J",
+    **dict.fromkeys(REDPOD_FAN_READINGS, "J"),
     **dict.fromkeys(RECIPES, "B"),
 }
-_REDPOD_QUERY = read_query(
-    f"I{HEATING_FAN_OUTPUT_TYPE}", f"I{EXTRACTOR_TYPE}", *(f"A{r}" for r in RECIPES)
-)
+_REDPOD_QUERY = _read_batch(_REDPOD_READS)
+_REDPOD_LEGACY_READS = {
+    key: marker for key, marker in _REDPOD_READS.items() if key != EXTRACTOR_REFERENCE_TYPE
+}
 
 
 def _parse_readings(items: list[str]) -> dict:
@@ -111,32 +121,37 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
             if not current:
                 raise FourHeatProtocolError("No valid readings returned by 4Heat")
 
-            def supplement(query, expected):
+            def supplement(query, expected, *, fallback_reads=None):
                 """Merge only requested registers returned by the module."""
                 try:
                     with self._io_lock:
                         reply = exchange(self._host, query, timeout=4, connect_delay=0.5)
+                        # Some boards reject a whole batch for one unsupported ID.
+                        if fallback_reads and reply and reply[0] == RESULT_ERROR:
+                            expected = fallback_reads
+                            reply = exchange(
+                                self._host, _read_batch(expected), timeout=4, connect_delay=0.5
+                            )
                 except (OSError, FourHeatProtocolError) as err:
                     _LOGGER.debug("Could not read additional registers: %s", err)
                 else:
                     if reply and reply[0] == "SEC":
                         for key, reading in _parse_readings(reply).items():
-                            if expected.get(key) == reading[1]:
-                                current.setdefault(key, reading)
+                            if expected.get(key) != reading[1]:
+                                continue
+                            # Prefer the fan readings sampled together in this frame.
+                            if key in REDPOD_FAN_READINGS or key not in current:
+                                current[key] = reading
 
             if self.redpod:
-                supplement(_REDPOD_QUERY, _REDPOD_READS)
+                supplement(_REDPOD_QUERY, _REDPOD_READS, fallback_reads=_REDPOD_LEGACY_READS)
                 # The short error response omits the selectors and thermostat.
                 # Ask for missing settings directly, never reuse stale values.
                 missing = {key: "B" for key in LEVEL_SETTINGS if key not in current}
                 if ROOM_TARGET_READ_TYPE not in current and ROOM_TARGET_WRITE_TYPE not in current:
                     missing[ROOM_TARGET_READ_TYPE] = "J"
                 if missing:
-                    query = read_query(*(
-                        f"A{key}" if marker == "B" else f"I{key}"
-                        for key, marker in missing.items()
-                    ))
-                    supplement(query, missing)
+                    supplement(_read_batch(missing), missing)
                 return current
             if ROOM_FAN_SETTING_TYPE in current and HEATING_FAN_OUTPUT_TYPE not in current:
                 supplement(HEATING_FAN_OUTPUT_QUERY, {HEATING_FAN_OUTPUT_TYPE: "J"})
@@ -221,6 +236,8 @@ class FourHeatDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def async_set_value(self, id, value) -> bool:
         """Keep raw recipe writes out of the generic set_value action."""
+        if self.redpod and id in REDPOD_FAN_READINGS:
+            raise HomeAssistantError("RedPod fan readings are read-only")
         if self.redpod and id in UNIDENTIFIED_REDPOD_REGISTERS:
             raise HomeAssistantError("Unidentified RedPod registers are read-only")
         if id in RECIPES:
