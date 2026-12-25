@@ -53,7 +53,8 @@ class RedPodPowerSwitch(FourHeatEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs):
         await self.coordinator.async_turn_on()
-        await self.coordinator.async_request_refresh()
+        # A recent settings change may have started HA's refresh cooldown.
+        await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs):
         await self.coordinator.async_turn_off()

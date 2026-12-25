@@ -4,8 +4,10 @@ Home Assistant integration for pellet stoves with a Tiemme 4Heat WiFi module,
 including an editable room temperature set point and an optional four-button
 RedPod P0147 profile. Enable the profile in the entry's **Configure** menu for
 power and AIR selectors, measured temperatures, current combustion power,
-estimated fan level and diagnostics. Version 0.8 adds a read-only exhaust
-fan reference sensor (`30008`) alongside the existing reading (`30025`).
+estimated fan level and diagnostics. Version 0.9 polls every minute when off
+and about every 10 seconds from startup through cooldown. Above 210 °C
+exhaust temperature, it targets 2 seconds for six readings, including
+the exhaust fan reference (`30008`) and reading (`30025`).
 The controller's scale is unconfirmed, so both values are unitless.
 PELL and UEnt appear under Configuration. Power, AIR, PELL and UEnt stay
 available across operating phases and alarms when the module reports valid

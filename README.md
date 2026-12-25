@@ -52,6 +52,10 @@ buttons** and save. In Spanish, open **Ajustes → Dispositivos y servicios →
 4Heat → Configurar → RedPod P0147 de cuatro botones**. The entry reloads in
 place. Other stoves keep the generic profile by default.
 
+**Upgrading to 0.9.** Restart Home Assistant after updating. Existing four-button
+entries use [adaptive polling](#adaptive-polling) automatically. All entity IDs
+and dashboard cards stay the same.
+
 **Upgrading from 0.7 to 0.8.** Restart Home Assistant after the update.
 Existing four-button entries automatically gain a read-only **Exhaust fan
 reference** sensor (**Referencia del extractor** in Spanish). The existing
@@ -125,6 +129,35 @@ only against a simulated module. The profile usually reads one additional
 batch per poll. If the main response omits power, AIR or the thermostat,
 it requests the missing settings in a separate read.
 
+### Adaptive polling
+
+The four-button profile adjusts how often Home Assistant reads the module.
+The targets below are measured from the start of one read to the next.
+
+| Reported condition | Target interval | Data requested |
+| --- | ---: | --- |
+| Off | 60 s | Full snapshot |
+| Starting, running, modulating or cooling down | 10 s | Full snapshot |
+| Exhaust temperature above 210 °C during operation or cooldown | 2 s | Six live readings, with a full snapshot about every 10 s |
+
+After a successful **Turn on** command, HA requests a fresh snapshot and uses
+the 10 s interval even if the display still reads Off. This allowance expires
+after a minute if startup never begins. A start from the physical panel or app
+is detected on the next poll. **Turn off** keeps monitoring active while the
+stove cools. Polling slows to once a minute when the panel reports Off, or
+when it remains blocked after an alarm with both fan readings at zero and
+the exhaust no longer above 210 °C.
+
+The fast query reads state, error, exhaust temperature (`30005`), room fan
+output (`30009`) and both extractor signals (`30008`, `30025`) together.
+At 210 °C or below, regular polling resumes. The threshold only changes
+sampling frequency. It never commands the stove or acknowledges an alarm.
+
+Reads run sequentially. A slow reply can lengthen the interval. If the fast
+request fails or returns incomplete data, HA requests a full snapshot and
+waits a minute before trying fast reads again. Settings changes request a
+full refresh. The generic profile keeps its one-minute interval.
+
 ### Native history charts
 
 The four-button profile uses Home Assistant's built-in history graphs.
@@ -150,8 +183,8 @@ for numeric graphs and long-term statistics when recorded. The target and
 recipes are already numeric controls. Older recorded states are unchanged.
 
 The four-button profile requests `30008` and `30025` in the same read-only
-batch about once a minute, including during shutdown. If the board rejects
-the whole batch, the integration requests the previous set of registers
+batch, including during shutdown. If the board rejects the fan and recipe
+batch, the integration requests the previous set of registers
 without `30008`. Missing readings become unavailable. A reported zero stays zero.
 
 On the P0147, `30008` appears to be the controller's fan reference.
@@ -373,7 +406,7 @@ To investigate more codes, download a diagnostic report before and after
 changing one normal user setting in the 4Heat app or on the stove display.
 For readings already exposed as sensors, **Developer tools → States** shows
 the `reading_id`, `marker`, `num_val` and `stove_id` attributes after the next
-poll (about a minute). Also compare
+full poll. Also compare
 `20119` while running and after the stove is fully off: a service countdown
 changes slowly and persists when off; RPM follows the extractor. Avoid inferring
 units from a single sample or writing to unknown registers.

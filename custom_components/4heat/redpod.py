@@ -1,10 +1,21 @@
 """Interpret the user menu and operating data of the four-button RedPod."""
 
+from dataclasses import dataclass
+
 from .const import (
+    EXHAUST_TEMPERATURE_TYPE,
+    EXTRACTOR_TYPE,
+    HEATING_FAN_OUTPUT_TYPE,
     LEVEL_OPTIONS,
     LEVEL_SETTINGS,
+    MODE_TYPE,
     RECIPES,
 )
+
+IDLE_SECONDS = 60
+ACTIVE_SECONDS = 10
+FAST_SECONDS = 2
+FAST_ABOVE_C = 210
 
 # Output plateaus observed on the P0147. This is not a tachometer.
 FAN_LEVELS = {0: 0, 112: 1, 132: 2, 153: 3, 171: 4, 190: 5}
@@ -19,6 +30,54 @@ ERROR_STATES = {
     0: "none",
     **{code: f"er{code:02d}" for code in (1, 2, 3, 5, 7, 8, 12, 15, 16, 39, 44)},
 }
+
+
+@dataclass
+class RedPodPolling:
+    """Track deadlines for one stove using the monotonic clock."""
+
+    starting_until: float = 0
+    fast_retry_at: float = 0
+    full_due: float = 0
+    next_start: float = 0
+
+    def interval(self, data, now):
+        """Only slow down after shutdown, even if the power switch is off."""
+        mode = data.get(MODE_TYPE)
+        if mode and mode[1] == "J" and mode[0] != 0:
+            self.starting_until = 0
+        if mode == [0, "J"] and now >= self.starting_until:
+            return IDLE_SECONDS
+
+        exhaust = data.get(EXHAUST_TEMPERATURE_TYPE)
+        if exhaust and exhaust[1] == "J" and exhaust[0] > FAST_ABOVE_C:
+            return FAST_SECONDS if now >= self.fast_retry_at else ACTIVE_SECONDS
+
+        # A latched alarm can leave the display in Block after cooling ends.
+        if (
+            mode == [9, "J"]
+            and data.get(EXTRACTOR_TYPE) == [0, "J"]
+            and data.get(HEATING_FAN_OUTPUT_TYPE) == [0, "J"]
+        ):
+            return IDLE_SECONDS
+        return ACTIVE_SECONDS
+
+    def schedule(self, data, started, finished, *, fast):
+        """Keep full snapshots on a ten-second cadence during faster sampling."""
+        interval = self.interval(data, finished)
+        if interval == FAST_SECONDS:
+            if not fast:
+                self.full_due = started + ACTIVE_SECONDS
+        else:
+            if fast:
+                # Refresh the remaining registers before settling into a slower cycle.
+                interval = min(interval, self.full_due - started)
+            self.full_due = 0
+
+        # HA schedules its next refresh after the current read completes.
+        # Leave a gap after an overrun instead of queuing catch-up requests.
+        self.next_start = max(started + interval, finished + 0.25)
+        return self.next_start - finished
 
 
 def combustion_level(mode, raw):

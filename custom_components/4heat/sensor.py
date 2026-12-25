@@ -25,6 +25,7 @@ from .const import (
     DOMAIN,
     ERROR_NAMES,
     ERROR_TYPE,
+    EXHAUST_TEMPERATURE_TYPE,
     EXTRACTOR_REFERENCE_TYPE,
     EXTRACTOR_TYPE,
     HEATING_FAN_OUTPUT_TYPE,
@@ -87,7 +88,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 PANEL_SENSORS = {
     MODE_TYPE: ("operating_state", "decoded"),
     ERROR_TYPE: ("error", "decoded"),
-    "30005": ("exhaust_temperature", "direct"),
+    EXHAUST_TEMPERATURE_TYPE: ("exhaust_temperature", "direct"),
     "30006": ("room_temperature", "direct"),
     COMBUSTION_TYPE: ("combustion_power", "calculated"),
     HEATING_FAN_OUTPUT_TYPE: ("room_fan_level", "estimated"),
@@ -106,7 +107,7 @@ PANEL_ENUMS = {
 }
 # The frontend can graph unitless measurements without inventing units.
 PANEL_MEASUREMENTS = {
-    "30005", "30006", COMBUSTION_TYPE, *REDPOD_FAN_READINGS, "30026",
+    EXHAUST_TEMPERATURE_TYPE, "30006", COMBUSTION_TYPE, *REDPOD_FAN_READINGS, "30026",
 }
 
 
@@ -132,7 +133,7 @@ class FourHeatPanelSensor(FourHeatEntity, SensorEntity):
         if register in PANEL_ENUMS:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = PANEL_ENUMS[register]
-        elif register in ("30005", "30006"):
+        elif register in (EXHAUST_TEMPERATURE_TYPE, "30006"):
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
         elif register == "20119":

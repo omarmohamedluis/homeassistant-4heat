@@ -3,7 +3,6 @@
 import asyncio
 import importlib
 import json
-import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -407,6 +406,42 @@ class ErrorSwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.entity.is_on)
 
 
+class PollingTests(unittest.TestCase):
+    def test_only_a_confirmed_stop_is_idle(self):
+        policy = redpod.RedPodPolling()
+        for mode in redpod.OPERATING_STATES:
+            with self.subTest(mode=mode):
+                data = {"30001": [mode, "J"], "30005": [210, "J"]}
+                self.assertEqual(policy.interval(data, 100), 60 if mode == 0 else 10)
+        self.assertEqual(policy.interval({}, 100), 10)
+        self.assertEqual(policy.interval({"30001": [0, "B"]}, 100), 10)
+        blocked = {"30001": [9, "J"], "30002": [1, "J"], "30009": [0, "J"]}
+        self.assertEqual(policy.interval({**blocked, "30025": [2200, "J"]}, 100), 10)
+        self.assertEqual(policy.interval({**blocked, "30025": [0, "J"]}, 100), 60)
+
+    def test_threshold_uses_exhaust_even_while_cooling(self):
+        policy = redpod.RedPodPolling()
+        for mode in (5, 6, 7, 8, 9):
+            data = {"30001": [mode, "J"], "30006": [220, "J"], "30002": [1, "J"]}
+            for temp, seconds in ((210, 10), (211, 2), (242, 2), (210, 10), (209, 10)):
+                self.assertEqual(policy.interval({**data, "30005": [temp, "J"]}, 0), seconds)
+            self.assertEqual(policy.interval({**data, "30005": [250, "B"]}, 0), 10)
+            self.assertEqual(policy.interval(data, 0), 10)
+
+    def test_scheduling_accounts_for_io_time_and_never_queues_catch_up(self):
+        policy = redpod.RedPodPolling()
+        running = {"30001": [5, "J"], "30005": [205, "J"]}
+        hot = {**running, "30005": [211, "J"]}
+        self.assertAlmostEqual(policy.schedule(running, 0, 2.2, fast=False), 7.8)
+        self.assertEqual(policy.schedule(hot, 10, 12.2, fast=False), 0.25)
+        self.assertEqual(policy.full_due, 20)
+        self.assertAlmostEqual(policy.schedule(hot, 12.45, 14.05, fast=True), 0.4)
+        self.assertEqual(policy.schedule(hot, 14.45, 17.45, fast=True), 0.25)
+        self.assertEqual(policy.full_due, 20)
+        self.assertAlmostEqual(policy.schedule(running, 17.7, 19.3, fast=True), 0.7)
+        self.assertEqual(policy.full_due, 0)
+
+
 class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
     """Use actual TCP connections to a fake module, never a physical stove."""
 
@@ -436,13 +471,12 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.port_patch.start()
         self.addCleanup(self.port_patch.stop)
 
-        # Bypass HA's scheduling constructor to exercise I/O methods in isolation.
-        self.coordinator = coordinator_module.FourHeatDataUpdateCoordinator.__new__(
-            coordinator_module.FourHeatDataUpdateCoordinator
+        self.coordinator = coordinator_module.FourHeatDataUpdateCoordinator(
+            SimpleNamespace(async_add_executor_job=asyncio.to_thread),
+            SimpleNamespace(
+                data={"host": "127.0.0.1"}, options={}, entry_id="one", async_on_unload=Mock()
+            ),
         )
-        self.coordinator._host = "127.0.0.1"
-        self.coordinator._io_lock = threading.Lock()
-        self.coordinator.hass = SimpleNamespace(async_add_executor_job=asyncio.to_thread)
         self.coordinator.data = {"30138": [28, "J"]}
 
     async def asyncTearDown(self):
@@ -453,6 +487,93 @@ class ModuleCommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.reply = [b'["SEC","1",', b'"A20493', b'000000000022"]\r\n']
         await self.coordinator.async_set_value("20493", 22.0)
         self.assertEqual(self.commands, [b'["SEC","1","B20493000000000022"]'])
+
+    async def test_startup_waits_for_panel_and_expires_if_it_stays_off(self):
+        module = self.coordinator
+        module.redpod = True
+        self.reply = [b'["SEC","1","I30253000000000001"]']
+        with patch.object(coordinator_module, "monotonic", return_value=100):
+            await module.async_turn_on()
+        self.assertEqual(module.update_interval.total_seconds(), 10)
+        off = {"30001": [0, "J"]}
+        self.assertEqual(module._polling.interval(off, 103), 10)
+        self.assertEqual(module._polling.interval(off, 160), 60)
+        await module.async_turn_on()
+        self.assertEqual(module._polling.interval({"30001": [1, "J"]}, 102), 10)
+        self.assertEqual(module._polling.interval(off, 103), 60)
+        await module.async_turn_on()
+        await module.async_turn_off()
+        self.assertEqual(module._polling.interval({"30001": [7, "J"]}, 104), 10)
+        self.assertEqual(module._polling.interval(off, 105), 60)
+        self.assertEqual(self.commands, [const.ON_CMD] * 3 + [const.OFF_CMD])
+
+    async def test_rejected_start_does_not_change_idle_polling(self):
+        self.coordinator.redpod = True
+        self.reply = [b'["ERR","0"]']
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_turn_on()
+        self.assertEqual(self.coordinator.update_interval.total_seconds(), 60)
+        self.assertEqual(self.coordinator._polling.starting_until, 0)
+
+    async def test_fast_reads_preserve_other_sensors_and_refresh_full_snapshot(self):
+        module = self.coordinator
+        module.redpod = True
+        fast = protocol.read_query("I30008", "I30009", "I30025", "I30005", "I30001", "I30002")
+        self.replies_by_query = {
+            const.DATA_QUERY: [
+                b'["SEL","6","J30001000000000005","J30002000000000000","J30005000000000211",'
+                b'"B20575000000000006","B20364000000000006","J30138000000000025"]'
+            ],
+            coordinator_module._REDPOD_QUERY: [
+                b'["SEC","5","J30008000000001700","J30009000000000132","J30025000000001690",'
+                b'"B20189000000065530","B20185000000000003"]'
+            ],
+            fast: [
+                b'["SEC","6","J30008000000002200","J30009000000000190","J30025000000000000",'
+                b'"J30005000000000242","J30001000000000007","J30002000000000001"]'
+            ],
+        }
+        with patch.object(coordinator_module, "monotonic") as clock:
+            clock.return_value = 100
+            module.data = await module._async_update_data()
+            self.assertEqual(module.update_interval.total_seconds(), 2)
+            clock.return_value = 102
+            quick = await module._async_update_data()
+            self.assertEqual(module.data["30025"], [1690, "J"])
+            self.assertEqual(quick["30025"], [0, "J"])
+            self.assertEqual(quick["30001"], [7, "J"])
+            self.assertEqual(quick["30002"], [1, "J"])
+            self.assertEqual(quick["30005"], [242, "J"])
+            self.assertEqual(quick["30138"], [25, "J"])
+            self.assertEqual(quick["20189"], [65530, "B"])
+            module.data = quick
+            clock.return_value = 110
+            await module._async_update_data()
+        full = [const.DATA_QUERY, coordinator_module._REDPOD_QUERY]
+        self.assertEqual(self.commands, [*full, fast, *full])
+
+    async def test_failed_fast_read_falls_back_to_full_without_replaying_data(self):
+        module = self.coordinator
+        module.redpod = True
+        module.data = {"30025": [1900, "J"]}
+        snapshot = {"30001": [7, "J"], "30005": [230, "J"]}
+        with (
+            patch.object(module, "_async_full_update", return_value=snapshot) as full,
+            patch.object(coordinator_module, "monotonic", return_value=100),
+        ):
+            for frame in (
+                b'["ERR","0"]',
+                b'["SEC","1","J30025000000001500"]',
+                b'["SEC","6","B30008000000002200","J30009000000000190","J30025000000002400",'
+                b'"J30005000000000230","J30001000000000007","J30002000000000001"]',
+            ):
+                module._polling.full_due = 110
+                self.reply = [frame]
+                self.assertEqual(await module._async_update_data(), snapshot)
+                self.assertEqual(module.update_interval.total_seconds(), 10)
+                self.assertEqual(module._polling.full_due, 0)
+                self.assertEqual(module._polling.interval(snapshot, 160), 2)
+            self.assertEqual(full.await_count, 3)
 
     async def test_redpod_poll_batches_reads_and_drops_stale_data(self):
         self.coordinator.redpod = True

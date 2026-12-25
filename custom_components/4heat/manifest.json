@@ -1,6 +1,6 @@
 {
   "domain": "4heat",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "name": "4Heat Stove",
   "documentation": "https://github.com/omarmohamedluis/homeassistant-4heat#readme",
   "config_flow": true,

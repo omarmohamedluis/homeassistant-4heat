@@ -1,6 +1,4 @@
 """Constants for the 4Heat integration."""
-from datetime import timedelta
-
 from homeassistant.const import (
     UnitOfPressure,
     UnitOfTemperature,
@@ -39,10 +37,9 @@ SOCKET_TIMEOUT = 10
 
 DATA_COORDINATOR = "corrdinator"
 
-MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=50)
-
 MODE_TYPE = "30001"
 ERROR_TYPE = "30002"
+EXHAUST_TEMPERATURE_TYPE = "30005"
 POWER_TYPE = "20364"
 COMBUSTION_TYPE = "30011"
 ROOM_FAN_SETTING_TYPE = "20575"
@@ -69,7 +66,7 @@ SENSOR_TYPES = {
     ERROR_TYPE: ["Error", None, "mdi:alert-circle-outline"],
     "30003": ["Timer", None, ""],
     "30004": ["Ignition", None, ""],
-    "30005": ["Exhaust temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer-high"],
+    EXHAUST_TEMPERATURE_TYPE: ["Exhaust temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer-high"],
     "30006": ["Room temperature", UnitOfTemperature.CELSIUS, "mdi:thermometer"],
     "30007": ["Inputs", None, ""],
     EXTRACTOR_REFERENCE_TYPE: ["Combustion fan", None, "mdi:fan-chevron-up"],
